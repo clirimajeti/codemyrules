@@ -274,7 +274,7 @@ Three tiers, each silent when clean:
 
 | Tier | When | What runs |
 |---|---|---|
-| Fast | after every edit | ast-grep, oxlint, and ESLint through `eslint_d` when you have it, on the edited file |
+| Fast | after every edit, also one made through the shell (`sed`, a script) | ast-grep, oxlint, and ESLint through `eslint_d` when you have it, on the edited files |
 | Full | at the end of each turn | all configured linters on the files the agent edited in this turn |
 | Safety net | CI | your own lint run, including slow JVM tools like detekt |
 

@@ -103,6 +103,16 @@ test('a shell command that changes a protected file is reported to the agent', (
   assert.deepEqual(fs.readdirSync(path.join(dir, '.claude/codemyrules')).filter((f) => f.startsWith('shell-')), []);
 });
 
+test('a shell command that breaks a rule gets the lint findings at once, the user is not told', (t) => {
+  const { dir, hook } = setup(t);
+  const call = { tool_name: 'run_shell_command', tool_input: { command: 'python3 fix.py' } };
+  assert.equal(hook({ hook_event_name: 'BeforeTool', ...call }).stdout, '');
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), content(6).replace('line 2', 'changed'));
+  const post = hook({ hook_event_name: 'AfterTool', ...call, tool_response: { llmContent: '' } });
+  assert.match(post.json.hookSpecificOutput.additionalContext, /src\/a\.ts:2/);
+  assert.equal(post.json.systemMessage, undefined);
+});
+
 test('AfterAgent sends the agent back once, then reports', (t) => {
   const { hook, edit } = setup(t);
   edit('src/a.ts', 2);

@@ -8,7 +8,7 @@ Every check is silent when clean, so a passing check costs no tokens.
 
 | Tier | When | What runs | Cost |
 |---|---|---|---|
-| Fast | after every edit (`PostToolUse`, matcher `Edit\|Write\|MultiEdit`) | the `fast` linters, on the edited file only | milliseconds; one short line per failure |
+| Fast | after every edit (`PostToolUse`, matcher `Edit\|Write\|MultiEdit`) and every shell command that changed files | the `fast` linters, on the edited or changed files only | milliseconds; one short line per failure |
 | Full | at the end of each turn (`Stop`) | every linter in `loop.json`, both tiers, on the files the agent edited in this turn | one lint start per turn, not per edit |
 | Safety net | CI | the project's own lint run, including slow JVM tools | none for the agent |
 
@@ -81,7 +81,8 @@ So a protected file that git ignores is also caught; one matched only by a `**` 
 The snapshot itself is in the work tree's git folder (`.git/codemyrules/`), so a command that deletes `.claude/` cannot delete it.
 It also records `HEAD`: when the command commits, the committed files are checked too.
 The change has already happened, so it cannot ask first: it tells the agent to undo the change or ask the user (a `PostToolUse` block, or added context after a failed command), and shows the user the same list.
-The files it changed are also recorded for the end-of-turn check.
+The files it changed are also recorded for the end-of-turn check, and the `fast` linters run on them at once, as after an edit.
+Errors on the changed lines go back to the agent only, the same as after an edit, so an agent that edits through `sed`, a heredoc or a Python script gets the same feedback as one that uses the edit tool.
 It reads only what can have changed: git's stat data finds the uncommitted files, and a file is hashed again only when its size or times moved, so a hook takes about 60 ms in a small repository and about 100 ms with 5,000 uncommitted files.
 Credential files are never read.
 When two commands run in parallel, each one may also report the other's changes.

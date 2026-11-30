@@ -2,8 +2,9 @@
 // Claude Code adapter, PreToolUse, PostToolUse and PostToolUseFailure on Bash|NotebookEdit: snapshot before,
 // check every changed file after. A failed command can still have changed files, so failure is checked too.
 // The change has already happened, so it cannot ask first: it tells the agent to undo it, and tells the user.
+// The changed files also get the fast linters, as after an Edit, so a `sed -i` or a script gets the same feedback.
 import fs from 'node:fs';
-import { isMain, readHookInput } from './core/lib.mjs';
+import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
 
 // one hook call; returns the exit code
@@ -17,10 +18,11 @@ export async function main(input) {
   if (!r) return 0;
   for (const n of r.notes) console.log(n);
   const notice = r.installed.length ? installerNotice(r.installed) : null;
-  if (r.reasons.length) {
+  if (r.reasons.length || r.findings.length) {
     const what = input.tool_name === 'NotebookEdit' ? 'notebook edit' : 'command';
-    const { toAgent, toUser } = changeBlock(what, input.tool_name, r.reasons);
-    const systemMessage = [toUser, notice].filter(Boolean).join('\n');
+    const block = r.reasons.length ? changeBlock(what, input.tool_name, r.reasons) : {};
+    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const systemMessage = [block.toUser, notice].filter(Boolean).join('\n') || undefined;
     // after a failure the tool result is already an error, so the message goes in as extra context
     console.log(JSON.stringify(input.hook_event_name === 'PostToolUseFailure'
       ? { hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: toAgent }, systemMessage }

@@ -121,7 +121,7 @@ Done when every picked candidate is built and verified, or reported as not built
 
 ## 5. Offer the feedback loop
 
-The loop runs the project's lint setup in Claude Code hooks: a guard before each edit and around each shell command, a fast check after each edit, and a full check at the end of each turn.
+The loop runs the project's lint setup in Claude Code hooks: a guard before each edit and around each shell command, a fast check after each edit (also one made through a shell command), and a full check at the end of each turn.
 It is private (`.claude/settings.local.json` and `.git/info/exclude`) and silent when clean.
 [`references/feedback-loop.md`](references/feedback-loop.md) explains it; read it before offering.
 Offer it only when you are running in Claude Code, pi, opencode 2, the GitHub Copilot CLI or the Gemini CLI, and always pass the harness you are running in to the install command below: `--harness claude`, `--harness pi`, `--harness opencode`, `--harness copilot` or `--harness gemini`.

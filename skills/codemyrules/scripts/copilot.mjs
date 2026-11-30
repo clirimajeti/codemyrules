@@ -58,11 +58,10 @@ export async function main(input, event) {
     const r = checkChanges(cwd, id, session, args.command);
     if (!r) return 0;
     tell([...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
-    if (r.reasons.length) {
-      const { toAgent, toUser } = changeBlock('command', tool, r.reasons);
-      tell([toUser]);
-      out({ additionalContext: toAgent });
-    }
+    const block = r.reasons.length ? changeBlock('command', tool, r.reasons) : {};
+    if (block.toUser) tell([block.toUser]);
+    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    if (toAgent) out({ additionalContext: toAgent });
     return 0;
   }
 

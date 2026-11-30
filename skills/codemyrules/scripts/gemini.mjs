@@ -56,10 +56,11 @@ export async function main(input) {
     const r = checkChanges(cwd, id, session, args.command);
     if (!r) return 0;
     const notes = [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])];
-    if (r.reasons.length) {
-      const { toAgent, toUser } = changeBlock('command', tool, r.reasons);
-      out({ hookSpecificOutput: { additionalContext: toAgent }, ...say([...notes, toUser]) });
-    } else if (notes.length) out(say(notes));
+    const block = r.reasons.length ? changeBlock('command', tool, r.reasons) : {};
+    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const lines = [...notes, ...(block.toUser ? [block.toUser] : [])];
+    if (toAgent) out({ hookSpecificOutput: { additionalContext: toAgent }, ...say(lines) });
+    else if (lines.length) out(say(lines));
     return 0;
   }
 
