@@ -5,6 +5,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.9.3] - 2026-11-30
+
+### Added
+
+- A shell command that changes files (`sed -i`, a heredoc, a Python script) now gets the `fast` linters at once, the same as an edit; before, those files were linted only at the end of the turn.
+  The errors on the changed lines go to the agent only, in every harness (Claude Code, pi, opencode, Copilot CLI, Gemini CLI).
+  When the same command also hits the guard, the agent gets one message with both.
+
+### Known issues
+
+- A background process that writes after the shell hook ran is not linted until a later command or edit finds the file.
+- A command that changes many files shares the edit time budget (10 s) for its fast lint.
+
 ## [0.9.2] - 2026-11-23
 
 ### Added
