@@ -86,7 +86,8 @@ export default {
       if (e.tool === 'shell') {
         // a failed command can still have changed files, so a failure is checked too
         const r = checkChanges(cwd, e.id, e.sessionID, e.input?.command);
-        if (r?.reasons.length) say = [changeBlock('command', 'shell', r.reasons).toAgent];
+        if (r?.reasons.length) say.push(changeBlock('command', 'shell', r.reasons).toAgent);
+        if (r?.findings.length) say.push(formatFindings(r.findings));
       } else if (e.status === 'completed') {
         for (const f of files.filter((f) => fs.statSync(path.resolve(cwd, f), { throwIfNoEntry: false })?.isFile())) {
           const { notes, findings } = lintEdited(cwd, e.sessionID, f);

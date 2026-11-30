@@ -84,6 +84,17 @@ test('a shell command that adds a suppression tells the agent to undo it', (t) =
   assert.deepEqual(fs.readdirSync(path.join(dir, '.claude/codemyrules')).filter((f) => f.startsWith('shell-')), []);
 });
 
+test('a shell command that breaks a rule gets the lint findings at once, the user is not told', (t) => {
+  const { dir, hook } = setup(t);
+  const toolArgs = { command: 'python3 fix.py' };
+  assert.equal(hook('preToolUse', { toolName: 'bash', toolArgs }).status, 0);
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), content(6).replace('line 2', 'changed'));
+  const post = hook('postToolUse', { toolName: 'bash', toolArgs, toolResult: { resultType: 'success', textResultForLlm: '' } });
+  assert.match(post.json.additionalContext, /src\/a\.ts:2/);
+  assert.doesNotMatch(post.json.additionalContext, /Undo/);
+  assert.equal(post.stderr, '');
+});
+
 test('agentStop blocks once with the turn findings, then reports to the user', (t) => {
   const { hook, edit } = setup(t);
   edit('src/a.ts', 2);

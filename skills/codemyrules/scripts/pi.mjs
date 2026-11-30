@@ -56,10 +56,15 @@ export default function codemyrules(pi) {
       const r = checkChanges(cwd, event.toolCallId, session(ctx), event.input?.command);
       if (!r) return;
       say(ctx, [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
-      if (!r.reasons.length) return;
-      const { toAgent, toUser } = changeBlock('command', 'bash', r.reasons);
-      say(ctx, [toUser], 'warning');
-      return { content: [...(event.content ?? []), text(toAgent)] };
+      if (!r.reasons.length && !r.findings.length) return;
+      const toAgent = [];
+      if (r.reasons.length) {
+        const block = changeBlock('command', 'bash', r.reasons);
+        say(ctx, [block.toUser], 'warning');
+        toAgent.push(block.toAgent);
+      }
+      if (r.findings.length) toAgent.push(formatFindings(r.findings));
+      return { content: [...(event.content ?? []), text(toAgent.join('\n'))] };
     }
     if (event.isError) return;
     const edit = toEdit(event.toolName, event.input);

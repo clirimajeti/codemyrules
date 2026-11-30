@@ -29,15 +29,21 @@ export function lintEdited(cwd, sessionId, filePath) {
   try { recordEdited(cwd, sessionId, [rel.split(path.sep).join('/')]); } catch (e) {
     result.info.push(`codemyrules: could not record the edited file (${firstLine(e)})`);
   }
+  return lintFast(cwd, sessionId, [rel], result);
+}
+
+// fast linters on project-relative files, errors on lines changed this turn only; adds to result
+export function lintFast(cwd, sessionId, files, result = { info: [], notes: [], findings: [] }) {
+  if (!files.length) return result;
   let linters;
   try { linters = readLoopConfig(cwd).linters.filter((l) => l.tier === 'fast'); } catch (e) {
     result.info.push(`codemyrules: loop.json could not be read (${firstLine(e)})`);
     return result;
   }
   if (!linters.length) return result;
-  const { findings, notes } = runLinters(cwd, linters, [rel], BUDGET_MS.edit);
-  result.notes = notes;
-  result.findings = onChangedLines(findings, changedLines(cwd, [rel], turnBase(cwd, sessionId)));
+  const { findings, notes } = runLinters(cwd, linters, files, BUDGET_MS.edit);
+  result.notes.push(...notes);
+  result.findings.push(...onChangedLines(findings, changedLines(cwd, files, turnBase(cwd, sessionId))));
   logFindings(cwd, result.findings, 'edit');
   return result;
 }

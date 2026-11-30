@@ -102,6 +102,17 @@ test('a bash command that adds an ignore comment is sent back to be undone', asy
   assert.match(r.content.at(-1).text, /lint suppression.*\n.*Undo them now/s);
 });
 
+test('a bash command that breaks a rule gets the lint findings at once, the user is not told', async (t) => {
+  const { dir, on, told } = setup(t);
+  const input = { command: "sed -i '' 2s/.*/changed/ src/a.ts" };
+  await on('tool_call', { toolName: 'bash', toolCallId: 'b2', input });
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), content(6).replace('line 2', 'changed'));
+  const r = await on('tool_result', { toolName: 'bash', toolCallId: 'b2', input, content: [], isError: false });
+  assert.match(r.content.at(-1).text, /src\/a\.ts:2/);
+  assert.doesNotMatch(r.content.at(-1).text, /Undo/);
+  assert.deepEqual(told, []);
+});
+
 test('without loop.json the extension does nothing', async (t) => {
   const { dir, edit } = setup(t);
   fs.rmSync(path.join(dir, '.claude/codemyrules/loop.json'));

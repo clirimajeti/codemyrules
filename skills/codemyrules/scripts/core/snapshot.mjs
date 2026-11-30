@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { contentReason, protectReason } from './checks.mjs';
 import { CONFIG_DIR, HARNESS_FILES, committedFiles, dirtyFiles, gitDir, hashFiles, headCommit, isSecretFile, matchesPattern, readBlob, readLoopConfig } from './lib.mjs';
-import { recordEdited } from './loop.mjs';
+import { lintFast, recordEdited } from './loop.mjs';
 
 // Snapshots live in the work tree's git folder, not the setup folder: a command that deletes the setup folder
 // (`rm -rf .claude`, `git clean -fdx`) would otherwise delete the snapshot and leave nothing to check against.
@@ -130,7 +130,8 @@ export function runsInstaller(command, cwd) {
 }
 const isSetup = (f) => HARNESS_FILES.includes(f) || ours(f);
 
-// after the tool runs; null without a snapshot, else { reasons, notes, installed }. The changed files are recorded for the end-of-turn check.
+// after the tool runs; null without a snapshot, else { reasons, notes, installed, findings }.
+// The changed files are recorded for the end-of-turn check and get the fast linters now, like an Edit would.
 // command: the shell command; when it runs the codemyrules installer, its changes to the setup are listed in `installed`
 // for the user instead of sending the agent back, and every other changed file is still checked.
 export function checkChanges(cwd, id, sessionId, command) {
@@ -144,6 +145,7 @@ export function checkChanges(cwd, id, sessionId, command) {
   const reasons = [];
   const notes = [];
   const installed = [];
+  let findings = [];
   const installer = runsInstaller(command, cwd);
   try {
     const now = dirtyFiles(cwd) ?? new Set();
@@ -165,9 +167,13 @@ export function checkChanges(cwd, id, sessionId, command) {
     let wasProtected = [];
     try { wasProtected = entry(before[loop]).h ? JSON.parse(readBlob(cwd, entry(before[loop]).h)).protect ?? [] : []; } catch { /* unreadable before: the current list decides */ }
     if (!Array.isArray(wasProtected)) wasProtected = [];
-    try { recordEdited(cwd, sessionId, changed.filter((f) => !setup.has(f) && !ours(f) && fs.existsSync(path.join(cwd, f)))); } catch (e) {
+    const code = changed.filter((f) => !setup.has(f) && !ours(f) && fs.existsSync(path.join(cwd, f)));
+    try { recordEdited(cwd, sessionId, code); } catch (e) {
       notes.push(`codemyrules: could not record the changed files (${firstLine(e)})`);
     }
+    const lint = lintFast(cwd, sessionId, code);
+    notes.push(...lint.info, ...lint.notes);
+    findings = lint.findings;
     for (const f of changed) {
       if (installer && isSetup(f)) { installed.push(f); continue; }
       const old = () => (f in before ? (entry(before[f]).h ? readBlob(cwd, entry(before[f]).h) : '') : readBlob(cwd, `${head ?? 'HEAD'}:./${f}`));
@@ -176,7 +182,7 @@ export function checkChanges(cwd, id, sessionId, command) {
       if (reason) reasons.push(reason.replace(/^this edit/, 'this command'));
     }
   } catch (e) { notes.push(skipped(e)); }
-  return { reasons, notes, installed };
+  return { reasons, notes, installed, findings };
 }
 
 // the user-facing line for setup files the installer changed

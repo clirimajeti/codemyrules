@@ -104,6 +104,13 @@ test('a shell command that adds an ignore comment is told to undo it', async (t)
   assert.match(after.result.content.at(-1).text, /lint suppression.*\n.*Undo them now/s);
 });
 
+test('a shell command that breaks a rule gets the lint findings at once', async (t) => {
+  const { dir, call } = await setup(t);
+  const { after } = await call('shell', { command: 'python3 fix.py' }, { apply: () => fs.writeFileSync(path.join(dir, 'src/a.ts'), content(6).replace('line 2', 'changed')) });
+  assert.match(after.result.content.at(-1).text, /src\/a\.ts:2/);
+  assert.doesNotMatch(after.result.content.at(-1).text, /Undo/);
+});
+
 test('going idle sends the findings back once, then lets the agent stop', async (t) => {
   const { on, edit, sent } = await setup(t);
   await edit('src/a.ts', 2);

@@ -280,3 +280,54 @@ test('a second command reuses the hashes of files that did not change, and stale
   fs.writeFileSync(cache, JSON.stringify(c));
   assert.equal(around(dir, () => write(dir, 'src/b.ts', 'z();\n')), null);
 });
+
+// lint feedback for changes made through the shell, as an Edit gets it
+const FAKE = path.join(import.meta.dirname, 'fixtures', 'fake-fast.mjs');
+const withLinter = (dir, tier) => write(dir, '.claude/codemyrules/loop.json', JSON.stringify({
+  protect: ['**/eslint.config.*'],
+  linters: [{ name: 'fake', tier, extensions: ['.ts'], format: 'eslint', command: ['node', FAKE, '{files}'] }],
+}));
+
+test('a lint error from a shell change goes back to the agent at once, not to the user', (t) => {
+  const dir = repo(t);
+  withLinter(dir, 'fast');
+  const out = around(dir, () => write(dir, 'src/a.ts', 'x();\nbad();\n'));
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /src\/a\.ts:2.*fake error/s);
+  assert.doesNotMatch(out.reason, /undo/);
+  assert.equal(out.systemMessage, undefined);
+});
+
+test('a shell change with no error on its lines stays silent', (t) => {
+  const dir = repo(t);
+  withLinter(dir, 'fast');
+  // the fake linter flags line 2, which this change does not touch
+  write(dir, 'src/b.ts', 'y();\nold();\n');
+  spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qam', 'two lines'], { cwd: dir });
+  assert.equal(around(dir, () => write(dir, 'src/b.ts', 'z();\nold();\n')), null);
+});
+
+test('a shell change is linted at the end of the turn', (t) => {
+  const dir = repo(t);
+  withLinter(dir, 'full');
+  assert.equal(around(dir, () => write(dir, 'src/a.ts', 'x();\nbad();\n')), null);
+  const stop = spawnSync('node', [path.join(import.meta.dirname, '..', 'lint-turn.mjs')], {
+    encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir },
+    input: JSON.stringify({ hook_event_name: 'Stop', session_id: 's1', stop_hook_active: false }),
+  });
+  assert.equal(stop.status, 2, stop.stdout);
+  assert.match(stop.stderr, /src\/a\.ts:2.*fake error/s);
+});
+
+test('a file a Python script changes gets the same check', (t) => {
+  const py = spawnSync('python3', ['--version']);
+  if (py.status !== 0) return t.skip('no python3');
+  const dir = repo(t);
+  withLinter(dir, 'fast');
+  const out = around(dir, () => {
+    const r = spawnSync('python3', ['-c', "open('src/a.ts', 'a').write('bad();\\n')"], { cwd: dir, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+  });
+  assert.match(out.reason, /src\/a\.ts:2.*fake error/s);
+  assert.equal(turn(dir), 'src/a.ts\n');
+});
