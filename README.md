@@ -220,7 +220,9 @@ So codemyrules recommends: for a mechanical rule, the rule only; for a design-sh
 
 The benchmark also shows what rules do for a smaller model.
 Pooled from seven studies after seeing the data: Haiku with lint rules and the feedback loop broke a convention in 0 of 104 runs, Sonnet without rules in 40 of 200 (20%), at about a tenth of the cost per run ($0.015 against $0.144).
-These 600 runs are part of the benchmark's 792 runs on three open-source projects in TypeScript, Python and Java; the table, the runs per study and the script that makes them are in [studies/models.md](https://github.com/clirimajeti/agent-rules-bench/blob/main/studies/models.md).
+These 600 runs come from the 792 Claude Code runs of the benchmark's Plans 1 to 5, on three open-source projects in TypeScript, Python and Java.
+The table, the runs per study and the script that makes them are in [studies/models.md](https://github.com/clirimajeti/agent-rules-bench/blob/main/studies/models.md).
+In all, the benchmark has 1,408 analysed runs on five projects; the [data at a glance](https://github.com/clirimajeti/agent-rules-bench#the-data-at-a-glance) lists them per study.
 "Without rules" means no conventions, or the conventions as prose.
 
 | Setup | Runs that broke a convention | Cost per run, including a review fix | Production code passes the original tests | The agent's own new tests pass too |
