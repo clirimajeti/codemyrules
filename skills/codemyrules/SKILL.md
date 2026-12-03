@@ -167,7 +167,7 @@ Draft the config in a temporary file outside the project, as `loop.json`:
 
 The installer validates the config (formats, tiers, `command` as a list with `"{files}"`, every `-c` or `--config` path existing, the command's tool installed (on `PATH`, or a path in the project), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
 The installer copies the globally installed `codemyrules` npm package into `.claude/codemyrules/pkg/`, records its version and sha256 in `pin.json`, and the hooks run that copy, so an npm update reaches the project only when the installer runs there again.
-Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install -g codemyrules@<this skill's version>`, approved together with the loop, and run before the installer.
+Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install --global codemyrules@<version>`, with `<version>` set to this skill's version, approved together with the loop, and run before the installer.
 Run the installer as a dry run and show its plan:
 
 ```bash

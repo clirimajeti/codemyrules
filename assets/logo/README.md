@@ -12,7 +12,7 @@ Wordmark: code[my]rules. All text is converted to outlines, so no fonts are need
 | svg/icon-dark-bg.svg / svg/icon-light-bg.svg | Mark only, transparent background |
 | svg/app-icon.svg, png/app-icon-512.png | Mark on dark rounded tile (avatar, app icon) |
 | png/apple-touch-icon.png | 180×180 iOS home-screen icon |
-| svg/favicon.svg, png/favicon-16/32.png, png/favicon.ico | Favicons (2×2 grid for small sizes) |
+| svg/favicon.svg, png/favicon-16/32.png | Favicons (2×2 grid for small sizes) |
 | svg/banner.svg, png/banner.png | 1280×320 README header |
 | svg/social-preview.svg, png/social-preview.png | 1280×640 GitHub social preview (Settings → Social preview) |
 
