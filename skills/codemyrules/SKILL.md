@@ -171,7 +171,7 @@ Check it with `codemyrules --version`: when it is missing or older than this ski
 Run the installer as a dry run and show its plan:
 
 ```bash
-node <skill-dir>/scripts/install.mjs <project-dir> --config <tmp>/loop.json
+node <skill-dir>/scripts/install.mjs <project-dir> --config=<tmp>/loop.json
 ```
 
 In automatic mode, run the same command with `--apply` and put the plan in the report.
@@ -187,7 +187,7 @@ Done when the loop is installed or declined.
 Only when the loop was installed: write the open hits per rule from step 4 to a temporary JSON file, `{"local/gen-no-direct-fetch": 4, "gen-no-clock-in-domain": 0}`, and run:
 
 ```bash
-node <skill-dir>/scripts/measure.mjs baseline <project-dir> --rules <tmp>/rules.json
+node <skill-dir>/scripts/measure.mjs baseline <project-dir> --rules=<tmp>/rules.json
 ```
 
 Rules are keyed by their linter rule id; when two picked conventions share one (two `no-restricted-syntax` entries), they are counted together, so say so in the report or build one of them as a named custom rule.

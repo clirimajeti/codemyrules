@@ -276,6 +276,11 @@ export function isMain(metaUrl) {
   try { return fs.realpathSync(process.argv[1]) === fs.realpathSync(new URL(metaUrl)); } catch { return false; }
 }
 
+// `--opt=value` as two arguments, so `--config=x` and `--config x` parse the same
+export function splitOptions(args) {
+  return args.flatMap((a) => (/^--[a-z-]+=/.test(a) ? [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)] : [a]));
+}
+
 export async function readHookInput() {
   let data = '';
   process.stdin.setEncoding('utf8');

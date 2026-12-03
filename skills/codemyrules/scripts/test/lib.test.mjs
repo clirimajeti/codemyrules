@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   FOOTER, parseHunks, unquotePath, dirtyFiles, changedLines, parseLinterOutput, onChangedLines,
-  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile,
+  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions,
 } from '../core/lib.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
@@ -434,4 +434,8 @@ test('formatFindings sends one line per finding, cut at 1000 characters', () => 
   assert.equal(first, `a.ts:1 r ${'x'.repeat(1000)}…`);
   assert.ok(!formatFindings([long]).includes('second line'));
   assert.equal(formatFindings([{ ...long, message: 'short\nmore' }]).split('\n')[0], 'a.ts:1 r short');
+});
+
+test('splitOptions: --opt=value parses like --opt value', () => {
+  assert.deepEqual(splitOptions(['dir', '--config=a=b.json', '--apply', '-c=x']), ['dir', '--config', 'a=b.json', '--apply', '-c=x']);
 });

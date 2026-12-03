@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_DIR, isMain, matchesPattern } from './core/lib.mjs';
+import { CONFIG_DIR, isMain, matchesPattern, splitOptions } from './core/lib.mjs';
 
 export const AGENT_DOC_PATTERNS = ['**/CLAUDE.md', '**/AGENTS.md', '**/GEMINI.md', '.github/copilot-instructions.md', '.github/instructions/*.md', '.cursor/rules/**', '.cursorrules', '.windsurfrules'];
 
@@ -137,7 +137,7 @@ function report(dir) {
 
 // args: the command-line arguments after the script name; returns the exit code
 export function main(args) {
-  const [cmd, dir, ...rest] = args;
+  const [cmd, dir, ...rest] = splitOptions(args);
   const i = rest.indexOf('--rules');
   if (cmd === 'baseline' && dir) baseline(dir, i >= 0 ? rest[i + 1] : undefined);
   else if (cmd === 'report' && dir) report(dir);

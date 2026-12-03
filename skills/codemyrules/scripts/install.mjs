@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as psa from './core/psscriptanalyzer.mjs';
-import { CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig } from './core/lib.mjs';
+import { CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
 const COPIED = ['lib.mjs', 'secret-patterns.json', 'guard.mjs', 'shell-guard.mjs', 'lint-edited.mjs', 'lint-turn.mjs', 'core'];
@@ -312,7 +312,8 @@ export function validateLoopConfig(cfg, projectDir) {
 }
 
 // args: the command-line arguments after the script name; returns the exit code
-export function main(args) {
+export function main(argv) {
+  const args = splitOptions(argv);
   const apply = args.includes('--apply');
   const ci = args.indexOf('--config');
   const values = new Set(['--config', '--cli', '--harness'].map((f) => args.indexOf(f)).filter((i) => i >= 0).map((i) => i + 1));
