@@ -167,11 +167,11 @@ Draft the config in a temporary file outside the project, as `loop.json`:
 
 The installer validates the config (formats, tiers, `command` as a list with `"{files}"`, every `-c` or `--config` path existing, the command's tool installed (on `PATH`, or a path in the project), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
 The installer copies the globally installed `codemyrules` npm package into `.claude/codemyrules/pkg/`, records its version and sha256 in `pin.json`, and the hooks run that copy, so an npm update reaches the project only when the installer runs there again.
-Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install -g codemyrules@<this skill's version>`, approved together with the loop, and run before the installer.
+Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install --global codemyrules@<version>`, with `<version>` set to this skill's version, approved together with the loop, and run before the installer.
 Run the installer as a dry run and show its plan:
 
 ```bash
-node <skill-dir>/scripts/install.mjs <project-dir> --config <tmp>/loop.json
+node <skill-dir>/scripts/install.mjs <project-dir> --config=<tmp>/loop.json
 ```
 
 In automatic mode, run the same command with `--apply` and put the plan in the report.
@@ -187,7 +187,7 @@ Done when the loop is installed or declined.
 Only when the loop was installed: write the open hits per rule from step 4 to a temporary JSON file, `{"local/gen-no-direct-fetch": 4, "gen-no-clock-in-domain": 0}`, and run:
 
 ```bash
-node <skill-dir>/scripts/measure.mjs baseline <project-dir> --rules <tmp>/rules.json
+node <skill-dir>/scripts/measure.mjs baseline <project-dir> --rules=<tmp>/rules.json
 ```
 
 Rules are keyed by their linter rule id; when two picked conventions share one (two `no-restricted-syntax` entries), they are counted together, so say so in the report or build one of them as a named custom rule.

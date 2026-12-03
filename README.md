@@ -1,4 +1,4 @@
-<h1 align="center">codemyrules</h1>
+<h1 align="center"><img alt="codemyrules" src="assets/logo/png/banner.png" width="640" /></h1>
 <p align="center">
   <a href="https://www.npmjs.com/package/codemyrules"><img alt="npm" src="https://img.shields.io/npm/v/codemyrules?style=flat-square" /></a>
   <a href="LICENSE"><img alt="License" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" /></a>
