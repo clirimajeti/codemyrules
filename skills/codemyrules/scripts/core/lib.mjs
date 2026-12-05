@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import * as psa from './psscriptanalyzer.mjs';
+import * as arch from './archformats.mjs';
 
 export const CONFIG_DIR = '.claude/codemyrules';
 export const SETTINGS_FILE = '.claude/settings.local.json';
@@ -162,11 +163,15 @@ const parsers = {
     ruleId: String(d.code ?? 'oxlint').replace(/^(.+?)\((.+)\)$/, '$1/$2'),
     message: d.message, severity: d.severity === 'error' ? 'error' : 'warning',
   })),
+  'dependency-cruiser': (data, cwd, base) => arch.parseDependencyCruiser(data).map((f) => ({ ...f, file: relFile(cwd, f.file, base) })),
   [psa.FORMAT]: (data, cwd, base) => psa.findings(data).map((f) => ({ ...f, file: relFile(cwd, f.file, base) })),
 };
 
 // base: the folder the linter ran in, when it is not the project root
 export function parseLinterOutput(format, stdout, cwd, base = cwd) {
+  // text formats: no JSON to parse; their paths are suffixes (a/b.py, com/acme/Foo.java) that lintTurn matches against edited files
+  if (format === 'import-linter') return arch.parseImportLinter(stdout);
+  if (format === 'junit') return arch.parseJunit(stdout);
   // oxlint prints "No files found to lint..." before its JSON when every file is ignored
   const text = format === 'oxlint' ? stdout.slice(Math.max(0, stdout.indexOf('{'))) : stdout;
   let data;
@@ -194,6 +199,8 @@ export const BUDGET_MS = { edit: 10000, turn: 60000 };
 export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
   const findings = [];
   const notes = [];
+  // findings of project-scope linters, with the extensions that make an edited file theirs
+  const project = [];
   const deadline = Date.now() + budget;
   for (const l of linters) {
     // a linter with a cwd (one package of a monorepo) runs there, on its own files only, named relative to it
@@ -203,20 +210,31 @@ export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
     if (!mine.length) continue;
     const timeout = deadline - Date.now();
     if (timeout <= 0) { notes.push(`codemyrules: ${l.name} skipped: time budget ${budget / 1000}s used up`); continue; }
+    const isProject = l.scope === 'project';
     const args = l.cwd ? mine.map((f) => path.relative(base, path.join(cwd, f))) : mine;
     const command = l.command.flatMap((a) => (a === '{files}' ? args : [a]));
+    const started = Date.now();
     // SIGKILL: a linter that ignores SIGTERM would otherwise keep the hook waiting
     const r = spawnSync(command[0], command.slice(1), { cwd: base, encoding: 'utf8', maxBuffer: 1 << 28, timeout, killSignal: 'SIGKILL' });
     try {
       if (r.error?.code === 'ETIMEDOUT') throw new Error(`timed out (time budget ${budget / 1000}s)`);
       if (r.error) throw r.error;
-      findings.push(...parseLinterOutput(l.format, r.stdout, cwd, base));
+      let found;
+      if (l.format === 'junit') {
+        // a test command exits non-zero when tests fail; its findings are in the report files it wrote during this run
+        found = arch.globFiles(base, l.report ?? '').filter((f) => fs.statSync(f).mtimeMs >= started)
+          .flatMap((f) => arch.parseJunit(fs.readFileSync(f, 'utf8')));
+      } else found = parseLinterOutput(l.format, r.stdout, cwd, base);
+      // a project-scope run that failed and found nothing (a build error, a missing config) is not a clean run
+      if (arch.PROJECT_FORMATS.includes(l.format) && !found.length && r.status !== 0) throw new Error(`exit code ${r.status}`);
+      (isProject ? project.push({ extensions: l.extensions, findings: found }) : findings.push(...found));
     } catch (e) {
       const reason = (r.error ? '' : (r.stderr || '').split('\n')[0].trim()) || e.message.split('\n')[0];
       notes.push(`codemyrules: ${l.name} failed: ${reason}`);
     }
   }
-  return { findings, notes };
+  // present only when a project-scope linter ran
+  return project.length ? { findings, notes, project } : { findings, notes };
 }
 
 // a finding is one line of at most this many characters: 20 findings with a long diagnostic each would flood the agent's context

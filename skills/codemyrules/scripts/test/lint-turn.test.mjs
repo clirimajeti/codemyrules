@@ -156,3 +156,39 @@ test('an edit recorded by lint-edited is checked at the end of the turn', () => 
   assert.equal(r.status, 2);
   assert.match(r.stderr, /^src\/a\.ts:2 fake\/rule bad/);
 }));
+
+// project-scope linters: a command with no {files}, run once; its findings block when they name an edited file
+const REPORT = (ref) => `require('fs').mkdirSync('rep',{recursive:true});require('fs').writeFileSync('rep/TEST-a.xml','<testsuite><testcase name="arch"><failure message="${ref}"/></testcase></testsuite>');process.exit(1)`;
+const projectLinter = (ref) => ({ name: 'arch', extensions: ['.kt'], format: 'junit', scope: 'project', tier: 'full', report: 'rep/TEST-*.xml',
+  command: [process.execPath, '-e', REPORT(ref)] });
+function withProject(ref, fn) {
+  const dir = setup();
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), JSON.stringify({ linters: [projectLinter(ref)] }));
+  for (const f of ['Foo.kt', 'Bar.kt']) fs.writeFileSync(path.join(dir, 'src', f), content(6));
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['commit', '-q', '-m', 'kt'], { cwd: dir });
+  try { fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+}
+
+test('project scope: a finding in an edited file blocks whatever its line', () => withProject('bad (Foo.kt:99)', (dir) => {
+  edit(dir, 'Foo.kt', 2);
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /Foo\.kt:99 arch bad/);
+}));
+
+test('project scope: a finding that names an unedited file passes', () => withProject('bad (Bar.kt:99)', (dir) => {
+  edit(dir, 'Foo.kt', 2);
+  assert.equal(run(dir, { stop_hook_active: false }).status, 0);
+}));
+
+test('project scope: a finding without a file blocks once an edited file has the linter extension', () => withProject('no reference here', (dir) => {
+  edit(dir, 'Foo.kt', 2);
+  assert.equal(run(dir, { stop_hook_active: false }).status, 2);
+}));
+
+test('project scope: not run when no edited file has the linter extension', () => withProject('no reference here', (dir) => {
+  edit(dir, 'a.ts', 2);
+  assert.equal(run(dir, { stop_hook_active: false }).status, 0);
+  assert.equal(fs.existsSync(path.join(dir, 'rep')), false);
+}));

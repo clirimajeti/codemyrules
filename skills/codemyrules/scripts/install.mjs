@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
 import { CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 
@@ -244,7 +245,8 @@ export function plan(projectDir, loopConfig, cli, harnesses = ['claude']) {
   return items;
 }
 
-const FORMATS = ['eslint', 'ast-grep', 'ruff', 'oxlint', psa.FORMAT];
+const FORMATS = ['eslint', 'ast-grep', 'ruff', 'oxlint', psa.FORMAT, ...arch.FORMATS];
+const SCOPES = ['file', 'project'];
 const TIERS = ['fast', 'full'];
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
@@ -284,7 +286,12 @@ export function validateLoopConfig(cfg, projectDir) {
     if (typeof l.name !== 'string' || !l.name.trim()) errs.push(`${at}.name must be a non-empty string`);
     if (!FORMATS.includes(l.format)) errs.push(`${at}.format is "${l.format}", expected one of ${FORMATS.join(', ')}`);
     if (!isStrList(l.command) || !l.command.length) errs.push(`${at}.command must be a list of strings, not one string`);
-    else if (!l.command.includes('{files}')) errs.push(`${at}.command must contain the element "{files}"`);
+    else if (l.scope === 'project') {
+      if (l.command.includes('{files}')) errs.push(`${at}: scope "project" runs the command once for the whole project, so it must not contain "{files}"`);
+    } else if (!l.command.includes('{files}')) errs.push(`${at}.command must contain the element "{files}"`);
+    if (l.scope !== undefined && !SCOPES.includes(l.scope)) errs.push(`${at}.scope is "${l.scope}", expected file or project`);
+    if (l.scope === 'project' && l.tier === 'fast') errs.push(`${at}: scope "project" needs the full tier; a whole-project run is too slow after every edit`);
+    errs.push(...arch.validate(l, at));
     if (!isStrList(l.extensions) || !l.extensions.length || !l.extensions.every((e) => e.startsWith('.'))) errs.push(`${at}.extensions must be a list like [".ts", ".vue"]`);
     if (!TIERS.includes(l.tier)) errs.push(`${at}.tier is "${l.tier}", expected fast or full`);
     if (isStrList(l.command) && l.command.length && !findExecutable(l.command[0], base)) {

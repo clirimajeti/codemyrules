@@ -1,0 +1,26 @@
+{
+  "_source": "Built by hand from the documented JSON reporter of dependency-cruiser 16.x (https://github.com/sverweij/dependency-cruiser, doc/cli.md and src/schema/cruise-result.schema.json); no tool run. Only summary.violations and summary.ruleSetUsed are read.",
+  "modules": [],
+  "summary": {
+    "violations": [
+      { "type": "dependency", "from": "src/orders/api.ts", "to": "src/billing/internal/db.ts", "rule": { "severity": "error", "name": "no-billing-internals" } },
+      { "type": "dependency", "from": "src/orders/view.ts", "to": "src/db/client.ts", "rule": { "severity": "warn", "name": "not-to-db" } },
+      { "type": "cycle", "from": "src/a.ts", "to": "src/b.ts", "rule": { "severity": "error", "name": "no-circular" }, "cycle": [{ "name": "src/b.ts", "dependencyTypes": ["local"] }, { "name": "src/a.ts", "dependencyTypes": ["local"] }] },
+      { "type": "dependency", "from": "src/orders/line.ts", "to": "src/billing/internal/x.ts", "line": 7, "rule": { "severity": "error", "name": "no-billing-internals" } }
+    ],
+    "error": 3,
+    "warn": 1,
+    "info": 0,
+    "ignore": 0,
+    "totalCruised": 12,
+    "totalDependenciesCruised": 20,
+    "optionsUsed": {},
+    "ruleSetUsed": {
+      "forbidden": [
+        { "name": "no-billing-internals", "severity": "error", "comment": "Orders may use billing only through src/billing/index.ts.", "from": { "path": "^src/orders" }, "to": { "path": "^src/billing/internal" } },
+        { "name": "not-to-db", "severity": "warn", "from": {}, "to": { "path": "^src/db" } },
+        { "name": "no-circular", "severity": "error", "comment": "No import cycles.", "from": {}, "to": { "circular": true } }
+      ]
+    }
+  }
+}

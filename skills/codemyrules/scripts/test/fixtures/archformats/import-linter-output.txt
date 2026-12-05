@@ -1,0 +1,42 @@
+# Source: built by hand from the documented output of lint-imports, import-linter 2.x
+# (https://import-linter.readthedocs.io/en/stable/usage.html and src/importlinter/cli.py, report rendering in
+# src/importlinter/application/rendering.py, https://github.com/seddonym/import-linter). No tool run.
+=============
+Import Linter
+=============
+
+---------
+Contracts
+---------
+
+Analyzed 23 files, 44 dependencies.
+-----------------------------------
+
+Layered architecture BROKEN
+Orders do not import billing internals KEPT
+Forbidden: web must not import db BROKEN
+
+Contracts: 1 kept, 2 broken.
+
+
+----------------
+Broken contracts
+----------------
+
+Layered architecture
+--------------------
+
+myproject.low is not allowed to import myproject.high:
+
+-   myproject.low.a -> myproject.high.b (l.12)
+    myproject.low.c -> myproject.high.d (l.3, l.9)
+
+-   myproject.low.e -> myproject.mid (l.5)
+    myproject.mid -> myproject.high.f (l.2)
+
+Forbidden: web must not import db
+---------------------------------
+
+myproject.web is not allowed to import myproject.db:
+
+-   myproject.web.views -> myproject.db.models (l.40)
