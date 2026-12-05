@@ -29,9 +29,9 @@ The sub-skills ask the same mode question; hand them the answer from step 0 so i
 
 ## 0. Scope and mode
 
-Before anything else, ask the scope and the mode, in this order, as two single-select questions in one `AskUserQuestion` call.
+Before anything else, ask the scope, then the mode, each in its own single-select `AskUserQuestion` call: the mode call comes only after the scope is answered.
 
-The scope (header `Scope`):
+The scope, first call (header `Scope`):
 - **Code patterns (Recommended)**: conventions in the code and the docs, through the two pattern sub-skills, as described in the rest of this file.
 - **Architecture**: layers, module boundaries and cycles, through archmyrules only.
 - **Both**: archmyrules first, then the two pattern sub-skills.
@@ -40,7 +40,7 @@ Skip the question only when the request says `--architecture` or `--patterns`, o
 A request to turn agent docs or decisions into lint rules does not name a scope: ask.
 With nobody to answer and no such word, use Code patterns.
 
-The mode (header `Mode`):
+The mode, second call (header `Mode`):
 - **Automatic (Recommended)**: build every recommended candidate (step 3), install the feedback loop and write the baseline without asking.
   Ask only at the critical points: a change to an agent doc or decision record, a contradiction between doc and code, a `high` risk candidate, and a new dependency for an architecture rule.
 - **Manual**: pick the rules yourself from one selection with the recommended ones marked, and approve each later step.
@@ -50,7 +50,7 @@ When the user is present and said to go ahead with your recommendations, that is
 **Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away.
 Then, with no mode word, use manual and build nothing that needs a pick.
 The one exception is archmyrules with nobody to answer: it follows its own rule for that case (the model doc stays `status: draft`, and only rules from `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules are built), and codemyrules does not override it.
-When both questions are skipped, ask nothing.
+When the scope question is skipped, ask only the mode; when both are skipped, ask nothing.
 
 ## 1. Detect the stacks
 
