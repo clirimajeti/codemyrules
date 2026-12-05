@@ -1,7 +1,7 @@
 {
   "name": "codemyrules",
-  "version": "0.9.3",
-  "description": "Turn a project's decisions, patterns and agent-doc instructions into lint rules across its whole stack, slim the agent docs they cover, and add a private, silent lint feedback loop for Claude Code. Drives eslint-pattern-rules and backend-pattern-rules, asks automatic or manual first.",
+  "version": "0.10.0",
+  "description": "Turn a project's decisions, patterns and agent-doc instructions into lint rules across its whole stack, slim the agent docs they cover, and add a private, silent lint feedback loop for Claude Code. Drives eslint-pattern-rules, backend-pattern-rules and archmyrules, asks the scope (code patterns, architecture or both) and automatic or manual first.",
   "author": {
     "name": "clirimajeti",
     "url": "https://github.com/clirimajeti"
@@ -9,6 +9,6 @@
   "repository": "https://github.com/clirimajeti/codemyrules",
   "license": "MIT",
   "keywords": ["lint", "eslint", "ast-grep", "custom-rules", "agent-docs", "claude-md", "hooks", "code-quality", "skills"],
-  "dependencies": ["eslint-pattern-rules", "backend-pattern-rules"],
+  "dependencies": ["eslint-pattern-rules", "backend-pattern-rules", "archmyrules"],
   "skills": ["./skills/codemyrules"]
 }
