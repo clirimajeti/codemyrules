@@ -62,10 +62,10 @@ export function docTokens(cwd) {
 const MODEL_FILE = 'docs/architecture.md';
 
 // The architecture model (written by archmyrules): a JSON block between two marker comments.
-// Found by marker, docs/architecture.md first; outside git only that file is read.
+// Found by marker, docs/architecture.md first, then any .md file git knows or would track (not ignored); outside git only that file is read.
 export function architectureNumbers(cwd) {
-  const r = spawnSync('git', ['-c', 'core.quotepath=off', 'ls-files', '*.md'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
-  const tracked = r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [MODEL_FILE];
+  const r = spawnSync('git', ['-c', 'core.quotepath=off', 'ls-files', '--cached', '--others', '--exclude-standard', '*.md'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const tracked = r.status === 0 ? [...new Set(r.stdout.split('\n').filter(Boolean))] : [MODEL_FILE];
   let note;
   for (const file of [MODEL_FILE, ...tracked.filter((f) => f !== MODEL_FILE).sort()]) {
     let text = '';
@@ -78,8 +78,8 @@ export function architectureNumbers(cwd) {
     try {
       const model = JSON.parse(lines.slice(open + 1, close).join('\n').match(/```json\s*([\s\S]*?)```/)[1]);
       if (model.archmyrules !== 1) throw new Error('not a model');
-      const rules = model.sections.flatMap((sec) => sec.rules);
-      return { architecture: { rules: rules.length, baselined: rules.reduce((n, x) => n + x.violations.length, 0), status: model.status } };
+      const rules = model.sections.flatMap((sec) => sec.rules ?? []);
+      return { architecture: { rules: rules.length, baselined: rules.reduce((n, x) => n + (x.violations ?? []).length, 0), status: model.status } };
     } catch {
       note ??= `${file}: the archmyrules model block is not valid, architecture numbers skipped`;
     }

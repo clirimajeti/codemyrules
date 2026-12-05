@@ -238,3 +238,24 @@ test('report shows a status change and says when the model is gone', () => {
     assert.match(execFileSync('node', [script, 'report', dir], { encoding: 'utf8' }), /architecture: the baseline had 3 rules and 5 baselined violations, no model found now/);
   });
 });
+
+test('a rule without violations and a section without rules count as zero', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    const model = { archmyrules: 1, status: 'draft', sections: [{ root: '.', stack: 'ts', rules: [{ id: 'r1', kind: 'layer', text: 't' }, { id: 'r2', kind: 'cycle', text: 't', violations: [{ from: 'a.ts', to: 'b.ts', line: 1 }] }] }, { root: 'api', stack: 'jvm' }] };
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), `<!-- archmyrules:model -->\n\`\`\`json\n${JSON.stringify(model)}\n\`\`\`\n<!-- /archmyrules:model -->\n`);
+    git(dir, 'add', '-A');
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 2, baselined: 1, status: 'draft' } });
+  });
+});
+
+test('a new model file that git would track but has not been added is found', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs/architecture'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs/architecture/model.md'), modelDoc('draft', 1));
+    fs.writeFileSync(path.join(dir, '.gitignore'), 'ignored/\n');
+    fs.mkdirSync(path.join(dir, 'ignored'));
+    fs.writeFileSync(path.join(dir, 'ignored/a.md'), modelDoc('confirmed', 9));
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 1, status: 'draft' } });
+  });
+});

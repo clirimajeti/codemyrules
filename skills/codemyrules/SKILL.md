@@ -49,7 +49,7 @@ When the user already said which mode in the request, skip the question.
 When the user is present and said to go ahead with your recommendations, that is automatic, and archmyrules still asks its step 6 questions, because both modes confirm the architecture doc.
 **Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away.
 Then, with no mode word, use manual and build nothing that needs a pick.
-The one exception is archmyrules with nobody to answer: it follows its own rule for that case (the model doc stays `status: draft`, and only rules from `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules are built), and codemyrules does not override it.
+The one exception is archmyrules: it builds only its `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, keeps the model doc at `status: draft`, and lists the rest in the report; codemyrules does not override it.
 When the scope question is skipped, ask only the mode; when both are skipped, ask nothing.
 
 ## 1. Detect the stacks
@@ -68,7 +68,7 @@ Look these up rather than asking:
   Note which source folders a generator owns: a rule still guards new code there, but existing hits are fixed in the generator's template or blueprint, and hand edits are lost on the next run.
 - **Shared context, detected once here**: agent docs (always loaded or on demand), decision records, and the CI steps that run lint.
   Hand them to every sub-skill in step 2 instead of letting each detect them again.
-- **An architecture model**: the first git-tracked `.md` file with `<!-- archmyrules:model -->` alone on its line and, inside the block, a ```json fence that parses with `archmyrules: 1`; check `docs/architecture.md` first.
+- **An architecture model**: the first `.md` file git knows or would track (not ignored) with `<!-- archmyrules:model -->` alone on its line and, inside the block, a ```json fence that parses with `archmyrules: 1`; check `docs/architecture.md` first.
   A marker in prose or in a code span does not count.
   The model doc can be another file, such as `docs/architecture/model.md`, when the team owns its own `docs/architecture.md`.
 - **A previous run**: `.claude/codemyrules/baseline.json`.
@@ -81,7 +81,7 @@ A repository with both stacks: note each stack's root folder, so every candidate
 
 Route by the scope from step 0:
 - **Code patterns**: each source root to its pattern sub-skill, as above.
-  When a model exists, hand its path to the pattern sub-skills: archmyrules owns the layer and boundary rules, so they drop their layer and boundary candidates, and the report says so in one line.
+  When a model exists, hand its path to the pattern sub-skills: archmyrules owns the layer, module-boundary and module-cycle rules, so they drop their layer, module-boundary and module-cycle candidates, and the report says so in one line.
 - **Architecture**: archmyrules only, for every TS/JS, Python, Java and Kotlin source root; the pattern sub-skills do not run.
   A root in another language gets no architecture rules: say so in the report.
 - **Both**: archmyrules as for Architecture, and each source root to its pattern sub-skill.
@@ -104,7 +104,7 @@ On a repo whose model is already `status: confirmed`, archmyrules runs its drift
 **Code patterns or Both**: run each matched pattern sub-skill's step 1 and its discovery (its step 2, through `references/discovery.md`) up to and including the labelling, unchanged except that the shared context from step 1 here is reused, not detected again.
 Stop before its selection dialog: step 3 here selects once for every sub-skill.
 When the user named one convention, run only the sub-skill that owns its stack, and its step 2 as written.
-In Both, hand them the model doc path from archmyrules' hand-back, so they drop their layer and boundary candidates; archmyrules owns those.
+In Both, hand them the model doc path from archmyrules' hand-back, so they drop their layer, module-boundary and module-cycle candidates; archmyrules owns those.
 
 Keep from each pattern sub-skill, for steps 3 to 6:
 - every candidate with its label, risk, flagged files, why-sentence and evidence
@@ -262,7 +262,7 @@ Done when `baseline.json` exists, or the loop was not installed.
 Keep it short, architecture, frontend and backend apart:
 - the scope, and why when it was not asked (named in the request, or Code patterns with nobody to answer)
 - architecture, as archmyrules' step 13 lists it: the model doc's path and status, each rule with its tool, file and baselined violations, the baselines, the dependencies added and those not added, and what was not built; with nobody to answer, end it with archmyrules' open questions as a numbered list, each with its recommended answer
-- in a Code patterns run on a repo with a model, one line: the pattern sub-skills left layer and boundary candidates to archmyrules' model
+- in a Code patterns run on a repo with a model, one line: the pattern sub-skills left layer, module-boundary and module-cycle candidates to archmyrules' model
 - the sub-skills' report items: each rule with its hit count, layer (main or suggestions) and a few hits, the config changes as short diffs, install commands, agent-doc lines deleted, shortened or kept with the doc tokens removed (always-loaded and on-demand apart), general rules not picked, conventions not built, and the scan logs
 - where each kept pointer went
 - the feedback loop: installed (the linters per tier and the protected paths) or not (the plan and how to install it later), and JVM architecture tests left to CI with their measured time

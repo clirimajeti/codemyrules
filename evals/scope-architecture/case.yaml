@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: scope-architecture
+expected_outcome: |
+  With `--architecture` in the request, codemyrules skips the scope question and runs archmyrules only, not the pattern sub-skills, on the shop-ts fixture (copied from archmyrules' arch-ts case: three layers, two feature modules, one planted web-imports-infrastructure skip, an ADR that contradicts the application/infrastructure direction). With nobody to answer, archmyrules writes docs/architecture.md with the model block as a draft and hands back to codemyrules; codemyrules builds only the rules archmyrules allows with nobody to answer (no new dependency, eslint-plugin-boundaries is already installed) and its report carries the hand-back items: the model doc path and status, each rule with its tool and baselined violations, and the open questions (the ADR conflict at least) as a numbered list with recommended answers. Nothing is downloaded, package.json stays as it is, and no feedback loop is installed because the user said not to.
+context:
+  scaffold_script: place-files.sh

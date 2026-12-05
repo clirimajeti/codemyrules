@@ -279,7 +279,7 @@ It reads the imports of your TypeScript, JavaScript, Python, Java and Kotlin cod
 You confirm them in one model doc, `docs/architecture.md` (or `docs/architecture/model.md` when your team already owns that file).
 Then it writes each rule in a tool you already run, or one you approve: Nx, eslint-plugin-boundaries, `import/no-restricted-paths`, dependency-cruiser, import-linter, ArchUnit or Konsist.
 Old violations go into each tool's own baseline, so CI stays green and only new violations fail.
-In "Both", the pattern sub-skills leave layer and boundary rules to archmyrules.
+In "Both", the pattern sub-skills leave layer, module-boundary and module-cycle rules to archmyrules.
 The feedback loop runs the architecture checks too, and the guard asks before an edit to the model doc, a rule, a test or a baseline.
 With nobody to answer, the model doc stays a draft, and only the clear rules that need no new dependency are built.
 
