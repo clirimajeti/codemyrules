@@ -36,7 +36,8 @@ The scope (header `Scope`):
 - **Architecture**: layers, module boundaries and cycles, through archmyrules only.
 - **Both**: archmyrules first, then the two pattern sub-skills.
 
-When the request says `--architecture` or `--patterns`, or names architecture or code patterns in words ("enforce our layers", "turn CLAUDE.md into lint rules"), take that scope and skip the question; a request that names both is Both.
+Skip the question only when the request says `--architecture` or `--patterns`, or explicitly asks for architecture rules or for code-pattern rules ("enforce our layers and module boundaries", "only code patterns, no architecture"); take that scope, and a request that asks for both is Both.
+A request to turn agent docs or decisions into lint rules does not name a scope: ask.
 With nobody to answer and no such word, use Code patterns.
 
 The mode (header `Mode`):
@@ -45,8 +46,9 @@ The mode (header `Mode`):
 - **Manual**: pick the rules yourself from one selection with the recommended ones marked, and approve each later step.
 
 When the user already said which mode in the request, skip the question.
-When the user said to go ahead with your recommendations, that is automatic.
-With nobody to answer and no such word, use manual and build nothing that needs a pick.
+When the user is present and said to go ahead with your recommendations, that is automatic, and archmyrules still asks its step 6 questions, because both modes confirm the architecture doc.
+**Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away.
+Then, with no mode word, use manual and build nothing that needs a pick.
 The one exception is archmyrules with nobody to answer: it follows its own rule for that case (the model doc stays `status: draft`, and only rules from `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules are built), and codemyrules does not override it.
 When both questions are skipped, ask nothing.
 
@@ -95,6 +97,8 @@ Its step 6 asks the user to confirm the model; then it stops before its own sele
 - the open questions, each with its recommended answer
 
 A `source: 'existing'` rule is the team's: it is listed only so no other candidate repeats it, and it is never built or changed.
+With a user present, the hand-back's `status` is `confirmed`.
+If it is still `draft`, ask the user to confirm the model doc (archmyrules' step 6) before anything is built, in either scope.
 On a repo whose model is already `status: confirmed`, archmyrules runs its drift check instead and hands back the new and changed rules in the same form.
 
 **Code patterns or Both**: run each matched pattern sub-skill's step 1 and its discovery (its step 2, through `references/discovery.md`) up to and including the labelling, unchanged except that the shared context from step 1 here is reused, not detected again.
@@ -122,11 +126,13 @@ An agent-doc rule the agent does not load today (a linked file, a folder doc out
 Architecture rules from archmyrules' hand-back join the same selection, apart from the pattern candidates and ahead of them.
 **Recommended** is every architecture rule in the hand-back that is not `existing`: the `rule` proposals and those the user said yes to in archmyrules' step 6; `existing` rules are not candidates.
 A rule whose `needsDependency` is not `none` names the exact change (the package, its pinned version and the manifest it goes into): picking the rule approves that dependency, no dependency is added without that pick, and automatic mode asks about such a rule instead of building it.
-archmyrules' open questions are asked in the same call, ahead of the rules, each with its recommended answer first.
+archmyrules' step 6 already asked its questions: ask here only what its hand-back still lists as open, in the same call, ahead of the rules, each with its recommended answer first.
+With a user present that is normally nothing but the dependency approvals, which are the rule options themselves.
 
 **Automatic mode:**
 - Build every recommended candidate without asking, and name each in one line with its reason ("low risk, 1 file").
-- Ask in one `AskUserQuestion` call, and only when there is something to ask: each contradiction as a single-select ("update the doc to match the code" or "enforce the doc"), archmyrules' open questions, the architecture rules that need a new dependency as one multi-select ("These rules need a new dependency, which should I add?"), and the `high` risk candidates as one multi-select ("These rules are high risk, which should I build?").
+- Ask in one `AskUserQuestion` call, and only when there is something to ask: each contradiction as a single-select ("update the doc to match the code" or "enforce the doc"), archmyrules' questions still open after its step 6, the architecture rules that need a new dependency as one multi-select ("These rules need a new dependency, which should I add?"), and the `high` risk candidates as one multi-select ("These rules are high risk, which should I build?").
+  More than 4 questions: split them into consecutive calls of at most 4, in this order.
 - Everything not recommended and not asked goes to the report as not built.
 
 **Manual mode:**
@@ -136,6 +142,7 @@ archmyrules' open questions are asked in the same call, ahead of the rules, each
   Each option's description is the why-sentence plus the flagged files and the risk; a general rule also names its standard value; an architecture rule names its kind, tool, violation count and the dependency it needs.
 - Contradictions are single-select questions in the same call, ahead of the rest.
 - Past 16 options in one call, offer the recommended ones first and list the rest in the report.
+- More than 4 questions (contradictions, open questions and rule questions together): split them into consecutive calls of at most 4, in the order above, and build nothing until the last one is answered.
 
 Without the tool, list the candidates in chat, recommended ones marked, and ask for names.
 In manual mode, build nothing until the user answers.
@@ -216,7 +223,7 @@ Draft the config in a temporary file outside the project, as `loop.json`:
   Leave out shared build files such as `package.json`, `pom.xml` or `pyproject.toml`, where an ask on every edit would be noise: the guard already asks for edits to the lint settings inside `package.json`, `pyproject.toml`, `setup.cfg` and `tox.ini`; mention in the report that lint settings inside other build files, such as plugin config in `pom.xml` or `build.gradle`, are not guarded.
   `.claude/codemyrules/` and `.claude/settings.local.json` are always guarded.
 - **Architecture `protect`**: the model doc at the path from archmyrules' hand-back (not always `docs/architecture.md`), every file that holds a rule or test archmyrules wrote (`.dependency-cruiser*`, `**/ArchitectureTest.*`, `**/archunit.properties`, the ESLint config), and every baseline file: the dependency-cruiser known-violations file, the ArchUnit `FreezingArchRule` store folder (such as `src/test/resources/archunit_store/**`), and `eslint-suppressions.json`.
-  Protect the import-linter config file wherever it lives, also when it is `setup.cfg` or `pyproject.toml` (`[tool.importlinter]`): the guard does not see import-linter sections inside those files on its own.
+  Protect a standalone `.importlinter` file as a whole; never all of `setup.cfg` or `pyproject.toml`: the guard already asks for edits to their import-linter sections (`[importlinter]`, `[importlinter:contract:<name>]`, `[tool.importlinter]`), as for the other lint settings above.
 
 The installer validates the config (formats, tiers, `command` as a list with `"{files}"` or a project-scope entry without it, every `-c` or `--config` path existing, the command's tool installed (on `PATH`, or a path in the project), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
 The installer copies the globally installed `codemyrules` npm package into `.claude/codemyrules/pkg/`, records its version and sha256 in `pin.json`, and the hooks run that copy, so an npm update reaches the project only when the installer runs there again.

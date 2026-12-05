@@ -220,6 +220,17 @@ test('lint settings inside package.json and pyproject.toml ask, other edits ther
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('import-linter settings inside setup.cfg and pyproject.toml ask, other edits there pass', () => {
+  const cfg = '[metadata]\nname = x\n\n[importlinter]\nroot_package = app\n\n[importlinter:contract:layers]\nname = Layers\nignore_imports =\n    app.web -> app.db\n';
+  assert.match(contentReason('setup.cfg', () => cfg, () => cfg.replace('    app.web -> app.db\n', '    app.web -> app.db\n    app.api -> app.db\n')), /changes lint settings/);
+  assert.match(contentReason('setup.cfg', () => cfg, () => cfg.replace('root_package = app', 'root_package = other')), /changes lint settings/);
+  assert.equal(contentReason('setup.cfg', () => cfg, () => cfg.replace('name = x', 'name = y')), null);
+  const toml = '[project]\nname = "x"\n\n[tool.importlinter]\nroot_package = "app"\n\n[[tool.importlinter.contracts]]\nname = "Layers"\nignore_imports = ["app.web -> app.db"]\n';
+  assert.match(contentReason('pyproject.toml', () => toml, () => toml.replace('["app.web -> app.db"]', '["app.web -> app.db", "app.api -> app.db"]')), /changes lint settings/);
+  assert.match(contentReason('pyproject.toml', () => toml, () => toml.replace('root_package = "app"', 'root_package = "b"')), /changes lint settings/);
+  assert.equal(contentReason('pyproject.toml', () => toml, () => toml.replace('name = "x"', 'name = "y"')), null);
+});
+
 test('the script still runs when started through a symlinked path', () => {
   const dir = project();
   const holder = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
