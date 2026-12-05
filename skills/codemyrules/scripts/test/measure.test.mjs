@@ -159,7 +159,7 @@ test('baseline and report carry architecture numbers from the model block', () =
     assert.deepEqual(b.architecture, { rules: 3, baselined: 5, status: 'confirmed' });
     fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('confirmed', 2));
     const out = execFileSync('node', [script, 'report', dir], { encoding: 'utf8' });
-    assert.match(out, /architecture rules: 3, baselined violations: 5 → 2/);
+    assert.match(out, /architecture rules: 3, baselined violations: 5 -> 2/);
   });
 });
 
@@ -202,4 +202,39 @@ test('outside a git repo only docs/architecture.md is read', () => {
     fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('draft', 2));
     assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 2, status: 'draft' } });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('markers in prose or a code span do not hijack the search for the real model', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs/architecture'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'README.md'), 'Put `<!-- archmyrules:model -->` before and <!-- /archmyrules:model --> after the json.\n```json\n{"archmyrules": 1}\n```\n');
+    fs.writeFileSync(path.join(dir, 'docs/architecture/model.md'), modelDoc('draft', 1));
+    git(dir, 'add', '-A');
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 1, status: 'draft' } });
+  });
+});
+
+test('a bad block keeps a note and the search goes on; a block without archmyrules: 1 is not a model', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), '<!-- archmyrules:model -->\n```json\n{oops\n```\n<!-- /archmyrules:model -->\n');
+    fs.writeFileSync(path.join(dir, 'z.md'), modelDoc('confirmed', 2));
+    git(dir, 'add', '-A');
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 2, status: 'confirmed' } });
+    fs.writeFileSync(path.join(dir, 'z.md'), '<!-- archmyrules:model -->\n```json\n{"archmyrules": 2, "sections": []}\n```\n<!-- /archmyrules:model -->\n');
+    assert.match(architectureNumbers(dir).note, /not valid/);
+  });
+});
+
+test('report shows a status change and says when the model is gone', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('draft', 5));
+    git(dir, 'add', '-A');
+    execFileSync('node', [script, 'baseline', dir]);
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('confirmed', 2));
+    assert.match(execFileSync('node', [script, 'report', dir], { encoding: 'utf8' }), /architecture rules: 3, baselined violations: 5 -> 2, status: draft -> confirmed/);
+    fs.rmSync(path.join(dir, 'docs/architecture.md'));
+    assert.match(execFileSync('node', [script, 'report', dir], { encoding: 'utf8' }), /architecture: the baseline had 3 rules and 5 baselined violations, no model found now/);
+  });
 });

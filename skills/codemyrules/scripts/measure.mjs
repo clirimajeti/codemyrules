@@ -66,19 +66,25 @@ const MODEL_FILE = 'docs/architecture.md';
 export function architectureNumbers(cwd) {
   const r = spawnSync('git', ['-c', 'core.quotepath=off', 'ls-files', '*.md'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
   const tracked = r.status === 0 ? r.stdout.split('\n').filter(Boolean) : [MODEL_FILE];
+  let note;
   for (const file of [MODEL_FILE, ...tracked.filter((f) => f !== MODEL_FILE).sort()]) {
     let text = '';
     try { text = fs.readFileSync(path.join(cwd, file), 'utf8'); } catch { continue; }
-    const block = text.match(/<!-- archmyrules:model -->([\s\S]*?)<!-- \/archmyrules:model -->/);
-    if (!block) continue;
+    // a marker counts only alone on its line, so prose and code spans that mention it do not
+    const lines = text.split('\n').map((l) => l.trim());
+    const open = lines.indexOf('<!-- archmyrules:model -->');
+    const close = lines.indexOf('<!-- /archmyrules:model -->', open + 1);
+    if (open < 0 || close < 0) continue;
     try {
-      const model = JSON.parse(block[1].match(/```json\s*([\s\S]*?)```/)[1]);
+      const model = JSON.parse(lines.slice(open + 1, close).join('\n').match(/```json\s*([\s\S]*?)```/)[1]);
+      if (model.archmyrules !== 1) throw new Error('not a model');
       const rules = model.sections.flatMap((sec) => sec.rules);
       return { architecture: { rules: rules.length, baselined: rules.reduce((n, x) => n + x.violations.length, 0), status: model.status } };
     } catch {
-      return { note: `${file}: the archmyrules model block is not valid, architecture numbers skipped` };
+      note ??= `${file}: the archmyrules model block is not valid, architecture numbers skipped`;
     }
   }
+  if (note) return { note };
   return {};
 }
 
@@ -157,9 +163,12 @@ function report(dir) {
   for (const id of ids) console.log(`  ${id}: ${b.rules[id] ?? 0} open at baseline, ${stats.byRule[id] ?? 0} logged failures since`);
   const { architecture: arch, note } = architectureNumbers(dir);
   if (note) console.log(`note: ${note}`);
+  const was = b.architecture;
+  const change = (x, y) => (x === undefined || x === y ? `${y}` : `${x} -> ${y}`);
   if (arch) {
-    const was = b.architecture;
-    console.log(`architecture rules: ${was && was.rules !== arch.rules ? `${was.rules} → ` : ''}${arch.rules}, baselined violations: ${was ? `${was.baselined} → ` : ''}${arch.baselined} (${arch.status})`);
+    console.log(`architecture rules: ${change(was?.rules, arch.rules)}, baselined violations: ${change(was?.baselined, arch.baselined)}, status: ${change(was?.status, arch.status)}`);
+  } else if (was && !note) {
+    console.log(`architecture: the baseline had ${was.rules} rules and ${was.baselined} baselined violations, no model found now`);
   }
   console.log(`failures logged: ${stats.total} (edit: ${stats.byEvent.edit}, turn: ${stats.byEvent.turn})`);
   const tips = advice(b, stats, now);
