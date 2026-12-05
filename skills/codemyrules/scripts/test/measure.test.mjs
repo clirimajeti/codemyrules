@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { docTokens, logStats } from '../measure.mjs';
+import { architectureNumbers, docTokens, logStats } from '../measure.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'measure.mjs');
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'pipe' });
@@ -141,4 +141,65 @@ test('report gives no advice when there is nothing to act on', () => {
     const out = execFileSync('node', [script, 'report', dir], { encoding: 'utf8' });
     assert.doesNotMatch(out, /advice/i);
   });
+});
+
+const modelDoc = (status, violations) => {
+  const rule = (id, n) => ({ id, kind: 'boundary', text: 't', reason: 'r', tool: 'x', source: 'inferred', violations: Array.from({ length: n }, (_, i) => ({ from: `a${i}.ts`, to: 'b.ts', line: i + 1 })) });
+  const model = { archmyrules: 1, status, sections: [{ root: '.', stack: 'ts', packages: [], layers: [], modules: [], rules: [rule('r1', violations), rule('r2', 0)], conflicts: [] }, { root: 'api', stack: 'jvm', packages: [], layers: [], modules: [], rules: [rule('r3', 0)], conflicts: [] }] };
+  return `# Architecture\n\n<!-- archmyrules:model -->\n\`\`\`json\n${JSON.stringify(model, null, 2).replaceAll('<', '\\u003c').replaceAll('>', '\\u003e')}\n\`\`\`\n<!-- /archmyrules:model -->\n`;
+};
+
+test('baseline and report carry architecture numbers from the model block', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('confirmed', 5));
+    git(dir, 'add', '-A');
+    execFileSync('node', [script, 'baseline', dir]);
+    const b = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/baseline.json'), 'utf8'));
+    assert.deepEqual(b.architecture, { rules: 3, baselined: 5, status: 'confirmed' });
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('confirmed', 2));
+    const out = execFileSync('node', [script, 'report', dir], { encoding: 'utf8' });
+    assert.match(out, /architecture rules: 3, baselined violations: 5 → 2/);
+  });
+});
+
+test('the model is found by its marker in another tracked file, docs/architecture.md first', () => {
+  withRepo((dir) => {
+    fs.mkdirSync(path.join(dir, 'docs/architecture'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'docs/architecture/model.md'), modelDoc('draft', 1));
+    fs.writeFileSync(path.join(dir, 'README.md'), 'no model here');
+    git(dir, 'add', '-A');
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 1, status: 'draft' } });
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('confirmed', 4));
+    git(dir, 'add', '-A');
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 4, status: 'confirmed' } });
+  });
+});
+
+test('no model gives no architecture key and no report line; a broken block gives a note', () => {
+  withRepo((dir) => {
+    fs.writeFileSync(path.join(dir, 'AGENTS.md'), 'a'.repeat(40));
+    git(dir, 'add', '-A');
+    execFileSync('node', [script, 'baseline', dir]);
+    const b = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/baseline.json'), 'utf8'));
+    assert.equal('architecture' in b, false);
+    assert.doesNotMatch(execFileSync('node', [script, 'report', dir], { encoding: 'utf8' }), /architecture/);
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), '<!-- archmyrules:model -->\n```json\n{oops\n```\n<!-- /archmyrules:model -->\n');
+    git(dir, 'add', '-A');
+    const r = architectureNumbers(dir);
+    assert.equal(r.architecture, undefined);
+    assert.match(r.note, /docs\/architecture\.md.*not valid/);
+  });
+});
+
+test('outside a git repo only docs/architecture.md is read', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'docs'));
+    fs.writeFileSync(path.join(dir, 'other.md'), modelDoc('draft', 1));
+    assert.deepEqual(architectureNumbers(dir), {});
+    fs.writeFileSync(path.join(dir, 'docs/architecture.md'), modelDoc('draft', 2));
+    assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 2, status: 'draft' } });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
