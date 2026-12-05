@@ -11,28 +11,39 @@ export const PROJECT_FORMATS = ['import-linter', 'junit'];
 export function parseDependencyCruiser(data) {
   const comments = new Map((data.summary?.ruleSetUsed?.forbidden ?? []).map((r) => [r.name, r.comment]));
   return (data.summary?.violations ?? []).map((v) => ({
-    file: v.from, line: Number.isInteger(v.line) ? v.line : 0, ruleId: v.rule.name,
+    file: v.from, line: 0, ruleId: v.rule.name,
     message: comments.get(v.rule.name) || `imports ${v.to}`,
     severity: v.rule.severity === 'error' ? 'error' : 'warning',
   }));
 }
 
-// import-linter: under "Broken contracts", a contract name (underlined with dashes), then import chains whose
-// lines read `a.b.c -> d.e (l.12)` or `a.b.c -> d.e (l.3, l.9)`. A module a.b.c is reported as the path suffix a/b/c.py.
+// import-linter: under "Broken contracts", a contract name (underlined with dashes), then import chains. The contract
+// types print them differently: forbidden `-   a -> b (l.12)` then four spaces, layers and independence `- a -> b (l.12)`
+// then two spaces, with `& x (l.3)` for more importers of the same module and a deeper-indented `& y (l.4)` for more imported
+// modules. A module a.b.c is reported as the path suffix a/b/c.py; "l.?" (unknown line) is line 0.
+// rich wraps at the terminal width when stdout is no terminal (the loop sets COLUMNS to avoid it), so a line that
+// does not end its edge is joined with the next one.
 export function parseImportLinter(text) {
-  const lines = text.split(/\r?\n/);
-  const start = lines.findIndex((l, i) => l.trim() === 'Broken contracts' && /^-+$/.test((lines[i + 1] ?? '').trim()));
+  const raw = text.split(/\r?\n/);
+  const start = raw.findIndex((l, i) => l.trim() === 'Broken contracts' && /^-+$/.test((raw[i + 1] ?? '').trim()));
   if (start < 0) return [];
+  const lines = [];
+  for (const l of raw.slice(start + 2)) {
+    const prev = lines.at(-1);
+    if (prev !== undefined && /^(?:-\s|\s)\s*\S/.test(prev) && /(?:->|[\w.&-])\s*$/.test(prev) && !/\)\s*$/.test(prev) && l.trim() && !/^(?:-\s|\s)/.test(l)) lines[lines.length - 1] = `${prev} ${l.trim()}`;
+    else lines.push(l);
+  }
   const findings = [];
   let contract = 'import-linter';
-  for (let i = start + 2; i < lines.length; i++) {
-    const edge = /^(?:-   |    )([\w.]+) -> ([\w.]+)(?: \(l\.(\d+))?/.exec(lines[i]);
-    if (edge) {
-      findings.push({ file: `${edge[1].replaceAll('.', '/')}.py`, line: edge[3] ? Number(edge[3]) : 0, ruleId: contract, message: `imports ${edge[2]}`, severity: 'error' });
-    } else if (lines[i].trim() && /^-+$/.test((lines[i + 1] ?? '').trim()) && !lines[i].startsWith(' ')) {
-      contract = lines[i].trim();
+  lines.forEach((line, i) => {
+    const edge = /^(\s*)(?:-\s+)?(?:&\s+)?([\w.]+)(?:\s+->\s+([\w.]+))?\s+\(l\.(\d+|\?)/.exec(line);
+    // `& y (l.4)` with no arrow and a deep indent is one more imported module, not an importing file
+    if (edge && (edge[3] || edge[1].length <= 2)) {
+      findings.push({ file: `${edge[2].replaceAll('.', '/')}.py`, line: /^\d+$/.test(edge[4]) ? Number(edge[4]) : 0, ruleId: contract, message: edge[3] ? `imports ${edge[3]}` : 'imports the module that the next line of the chain imports', severity: 'error' });
+    } else if (line.trim() && !edge && /^-+$/.test((lines[i + 1] ?? '').trim()) && !line.startsWith(' ')) {
+      contract = line.trim();
     }
-  }
+  });
   return findings;
 }
 
@@ -69,7 +80,7 @@ export function parseJunit(xml) {
       const message = attrs(f[2]).message ?? decode((f[3] ?? '').replace(/<!\[CDATA\[|\]\]>/g, '')).trim();
       let found = false;
       for (const line of message.split('\n')) {
-        for (const r of line.matchAll(/\(([\w$-]+)\.(java|kt):(\d+)\)|((?:\/|[A-Za-z]:[\\/])[^\s:()<>"']*\.(?:java|kt)):(\d+)/g)) {
+        for (const r of line.matchAll(/\(([\w$-]+)\.(java|kt):(\d+)\)|(?<![\w.:\\/-])((?:\/|[A-Za-z]:[\\/])[^:()<>"'\n]*?\.(?:java|kt)):(\d+)/g)) {
           const file = r[1] ? `${packagePath(line, r[1])}${r[1]}.${r[2]}` : sourceSuffix(r[4]);
           findings.push({ file, line: Number(r[3] ?? r[5]), ruleId: name, message: line.trim(), severity: 'error' });
           found = true;
@@ -103,8 +114,9 @@ export function validate(l, at) {
   const errs = [];
   if (l.format === 'junit') {
     if (typeof l.report !== 'string' || !l.report) errs.push(`${at}: the junit format needs "report", a glob relative to the folder the linter runs in, for example "build/test-results/test/TEST-*.xml"`);
-    else if (path.isAbsolute(l.report) || /^[A-Za-z]:/.test(l.report) || l.report.startsWith('/') || l.report.startsWith('\\')) errs.push(`${at}.report must be relative to the folder the linter runs in, not absolute`);
-    else if (l.report.split(/[\\/]/).includes('..')) errs.push(`${at}.report must not contain ".."`);
+    else if (l.report.includes('\\')) errs.push(`${at}.report must use "/" as separator, on every system`);
+    else if (path.isAbsolute(l.report) || /^[A-Za-z]:/.test(l.report) || l.report.startsWith('/')) errs.push(`${at}.report must be relative to the folder the linter runs in, not absolute`);
+    else if (l.report.split('/').includes('..')) errs.push(`${at}.report must not contain ".."`);
   } else if (l.report !== undefined) errs.push(`${at}.report is only for the junit format`);
   if (PROJECT_FORMATS.includes(l.format) && l.scope !== 'project') errs.push(`${at}: the ${l.format} format runs once for the whole project, so it needs scope "project"`);
   return errs;

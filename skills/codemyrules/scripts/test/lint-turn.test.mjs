@@ -192,3 +192,20 @@ test('project scope: not run when no edited file has the linter extension', () =
   assert.equal(run(dir, { stop_hook_active: false }).status, 0);
   assert.equal(fs.existsSync(path.join(dir, 'rep')), false);
 }));
+
+test('project scope: an import-linter module a.b also names a/b/__init__.py', () => {
+  const dir = setup();
+  const out = 'Broken contracts\n----------------\n\nC\n-\n\nx is not allowed to import y:\n\n- pkg.sub -> other (l.1)\n';
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), JSON.stringify({ linters: [{ name: 'il', extensions: ['.py'], format: 'import-linter', scope: 'project', tier: 'full',
+    command: [process.execPath, '-e', `console.log(${JSON.stringify(out)});process.exit(1)`] }] }));
+  fs.mkdirSync(path.join(dir, 'src/pkg/sub'), { recursive: true });
+  fs.writeFileSync(path.join(dir, 'src/pkg/sub/__init__.py'), content(6));
+  spawnSync('git', ['add', '-A'], { cwd: dir });
+  spawnSync('git', ['commit', '-q', '-m', 'py'], { cwd: dir });
+  try {
+    edit(dir, 'pkg/sub/__init__.py', 2);
+    const r = run(dir, { stop_hook_active: false });
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /pkg\/sub\.py:1 C imports other/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

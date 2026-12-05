@@ -215,15 +215,22 @@ export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
     const command = l.command.flatMap((a) => (a === '{files}' ? args : [a]));
     const started = Date.now();
     // SIGKILL: a linter that ignores SIGTERM would otherwise keep the hook waiting
-    const r = spawnSync(command[0], command.slice(1), { cwd: base, encoding: 'utf8', maxBuffer: 1 << 28, timeout, killSignal: 'SIGKILL' });
+    // lint-imports prints through rich, which wraps at 80 columns when stdout is no terminal: a wide one keeps each edge on one line
+    const env = l.format === 'import-linter' ? { ...process.env, COLUMNS: '10000' } : undefined;
+    const r = spawnSync(command[0], command.slice(1), { cwd: base, encoding: 'utf8', maxBuffer: 1 << 28, timeout, killSignal: 'SIGKILL', ...(env && { env }) });
     try {
       if (r.error?.code === 'ETIMEDOUT') throw new Error(`timed out (time budget ${budget / 1000}s)`);
       if (r.error) throw r.error;
       let found;
       if (l.format === 'junit') {
         // a test command exits non-zero when tests fail; its findings are in the report files it wrote during this run
-        found = arch.globFiles(base, l.report ?? '').filter((f) => fs.statSync(f).mtimeMs >= started)
-          .flatMap((f) => arch.parseJunit(fs.readFileSync(f, 'utf8')));
+        const reports = arch.globFiles(base, l.report ?? '');
+        if (!reports.length) { notes.push(`codemyrules: ${l.name}: no file matches the report "${l.report}"; check the path in loop.json`); project.push({ extensions: l.extensions, findings: [] }); continue; }
+        // 2 s of slack: some file systems store coarse times
+        found = reports.filter((f) => fs.statSync(f).mtimeMs >= started - 2000)
+          .flatMap((f) => arch.parseJunit(fs.readFileSync(f, 'utf8')))
+          // an absolute path outside a source set, made relative to the project when it is inside
+          .map((f) => (path.isAbsolute(f.file) && !path.relative(realPath(cwd), f.file).startsWith('..') ? { ...f, file: relFile(cwd, f.file) } : f));
       } else found = parseLinterOutput(l.format, r.stdout, cwd, base);
       // a project-scope run that failed and found nothing (a build error, a missing config) is not a clean run
       if (arch.PROJECT_FORMATS.includes(l.format) && !found.length && r.status !== 0) throw new Error(`exit code ${r.status}`);

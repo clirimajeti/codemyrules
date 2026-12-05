@@ -54,13 +54,16 @@ Three more `format` values read architecture checks, for the archmyrules sub-ski
   The message is the violated rule's `comment` (the rule is found by name in `summary.ruleSetUsed.forbidden`), or `imports <target>` when it has none.
   It runs with `{files}` like any file-scope linter, in the fast or the full tier.
 - `import-linter`: the text report of `lint-imports`.
-  Each import edge under a broken contract is one finding, with the contract name as the rule and the dotted module as a path suffix (`a.b.c` is `a/b/c.py`).
+  The loop runs it with `COLUMNS=10000`, so rich does not wrap long edges.
+  It reads forbidden, layers and independence output.
+  Each importing module of a broken contract is one finding, with the contract name as the rule and the dotted module as a path suffix (`a.b.c` is `a/b/c.py`, and also matches `a/b/c/__init__.py`).
 - `junit`: the JUnit XML that a test run writes, for JVM architecture tests (ArchUnit, Konsist).
   The linter has `"report": "<glob relative to the linter's cwd>"`, for example `build/test-results/test/TEST-*.xml` or `target/surefire-reports/TEST-*.xml`.
   The command is the plain test command, with no shell and no `cat`.
   After it exits, the loop reads every file that matches the glob and is not older than the moment the command started; it ignores stdout.
   A non-zero exit is normal, since failing tests exit non-zero.
-  One `*` per path segment is supported in the glob; absolute paths and `..` are refused.
+  One `*` per path segment is supported in the glob; absolute paths, `..` and `\` are refused.
+  When no file matches the glob, the hook prints a note, so a wrong path is visible; report files up to 2 seconds older than the command start still count.
   Each source reference in a failure message (`(Foo.java:12)`, or an absolute `.../X.kt:12`) is one finding, with the package path and file name as path suffix and the test case name as rule; a failure without a reference is one finding for the whole project (`file` empty).
 
 `import-linter` and `junit` linters have `"scope": "project"`.

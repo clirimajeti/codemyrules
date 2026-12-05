@@ -22,7 +22,10 @@ const turnBase = (cwd, sessionId) => { try { return fs.readFileSync(turnBaseFile
 // project-scope findings that belong to this turn: they name an edited file (equal, or the edited path ends with /<file>),
 // or name no file and an edited file has the linter's extension; line ranges do not apply
 function projectFindings({ extensions, findings }, edited) {
-  const mineFile = (f) => (f.file === '' ? edited.some((e) => extensions.includes(path.extname(e))) : edited.some((e) => e === f.file || e.endsWith(`/${f.file}`)));
+  const is = (e, name) => e === name || e.endsWith(`/${name}`);
+  // a Python module a.b is a/b.py, or the package a/b/__init__.py
+  const names = (file) => (file.endsWith('.py') ? [file, `${file.slice(0, -3)}/__init__.py`] : [file]);
+  const mineFile = (f) => (f.file === '' ? edited.some((e) => extensions.includes(path.extname(e))) : edited.some((e) => names(f.file).some((n) => is(e, n))));
   return findings.filter((f) => f.severity === 'error' && mineFile(f));
 }
 
