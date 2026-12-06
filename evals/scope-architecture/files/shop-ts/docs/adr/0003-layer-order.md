@@ -6,7 +6,7 @@ Status: accepted
 
 The service has three layers: web, infrastructure and application.
 The dependencies point to the application layer.
-Web may import infrastructure and application.
+Web imports application only; it reaches infrastructure through application.
 Infrastructure may import application, because it implements the ports that application defines.
 Application holds the use cases and the ports, and it must not import infrastructure or web.
 
