@@ -46,9 +46,10 @@ The mode, second call (header `Mode`):
 - **Manual**: pick the rules yourself from one selection with the recommended ones marked, and approve each later step.
 
 When the user already said which mode in the request, skip the question.
-When the user is present and said to go ahead with your recommendations, that is automatic, and archmyrules still asks its step 6 questions, because both modes confirm the architecture doc.
+When the user said to go ahead with your recommendations, that is automatic, also when they are away; with the user present, archmyrules still asks its step 6 questions, because both modes confirm the architecture doc.
 **Nobody to answer** means no one can reply: a headless or CI run, or a user who says they are away.
 Then, with no mode word, use manual and build nothing that needs a pick.
+In automatic mode with nobody to answer, build the recommended pattern candidates, but do none of the critical points: change no agent doc or decision record, resolve no contradiction, build no `high` risk candidate, and list each of them in the report with your recommended answer.
 The one exception is archmyrules: it builds only its `status: 'rule'` proposals that need no new dependency and are not boundaries of guessed modules, keeps the model doc at `status: draft`, and lists the rest in the report; codemyrules does not override it.
 When the scope question is skipped, ask only the mode; when both are skipped, ask nothing.
 
@@ -147,7 +148,7 @@ With a user present that is normally nothing but the dependency approvals, which
 Without the tool, list the candidates in chat, recommended ones marked, and ask for names.
 In manual mode, build nothing until the user answers.
 
-**Nobody to answer**: build no pattern candidate (step 0), and only the architecture rules archmyrules' own rule allows: from `status: 'rule'` proposals, with `needsDependency: none`, and not boundaries of guessed modules.
+**Nobody to answer**: in manual mode build no pattern candidate, in automatic mode only the recommended ones (step 0), and in both only the architecture rules archmyrules' own rule allows: from `status: 'rule'` proposals, with `needsDependency: none`, and not boundaries of guessed modules.
 Put every other candidate, every open question with its recommended answer, and every dependency not added in the report.
 
 Done when every candidate is built, picked, not picked, asked, or a note.
