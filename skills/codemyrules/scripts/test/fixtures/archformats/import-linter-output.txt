@@ -1,0 +1,68 @@
+# Source: lint-imports of import-linter (version of the source copy: the current master of https://github.com/seddonym/import-linter,
+# 2.x, supports "l.?" line numbers and "exhaustive" layers). Built by hand from the rendering code, not from a tool run:
+#   src/importlinter/application/rendering.py   headings, "Contracts: N kept, M broken.", "Broken contracts" section
+#   src/importlinter/contracts/_common.py       _render_direct_import (layers and independence): "- a -> b (l.N)" first line,
+#                                               "  a -> b (l.N)" next lines, "  & x (l.N)" extra importers, "  <indent>& y (l.N)" extra imported
+#   src/importlinter/contracts/forbidden.py     render_broken_contract: "-   a -> b (l.N)" first line, 4-space indent after
+#   src/importlinter/contracts/layers.py        render_broken_contract: "<lower> is not allowed to import <higher>:"
+=============
+Import Linter
+=============
+
+---------
+Contracts
+---------
+
+Analyzed 23 files, 44 dependencies.
+-----------------------------------
+
+Layered architecture BROKEN
+Subpackages are independent BROKEN
+Forbidden: web must not import db BROKEN
+Orders do not import billing internals KEPT
+
+Contracts: 1 kept, 3 broken.
+
+
+----------------
+Broken contracts
+----------------
+
+Layered architecture
+--------------------
+
+myproject.low is not allowed to import myproject.high:
+
+- myproject.low.a -> myproject.high.b (l.12)
+
+- myproject.low.e -> myproject.mid (l.5)
+  myproject.mid -> myproject.high.f (l.2)
+
+- myproject.low.g (l.4)
+  & myproject.low.h (l.8)
+  & myproject.low.i -> myproject.mid (l.1, l.9)
+  myproject.mid -> myproject.high.j (l.3)
+          & myproject.high.k (l.6)
+
+
+Subpackages are independent
+---------------------------
+
+myproject.one is not allowed to import myproject.two:
+
+- myproject.one.x -> myproject.two.y (l.?)
+
+- myproject.one.p -> myproject.shared (l.7)
+  myproject.shared -> myproject.two.q (l.20)
+
+
+Forbidden: web must not import db
+---------------------------------
+
+myproject.web is not allowed to import myproject.db:
+
+-   myproject.web.views -> myproject.db.models (l.40)
+
+-   myproject.web.api -> myproject.core (l.3)
+    myproject.core -> myproject.db.base (l.11)
+

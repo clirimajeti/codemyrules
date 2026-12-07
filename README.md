@@ -32,7 +32,7 @@ claude plugin marketplace add clirimajeti/codemyrules
 claude plugin install codemyrules@codemyrules
 ```
 
-This also installs the two sub-skills codemyrules drives, [`eslint-pattern-rules`](https://github.com/clirimajeti/eslint-pattern-rules) and [`backend-pattern-rules`](https://github.com/clirimajeti/backend-pattern-rules), as dependencies.
+This also installs the three sub-skills codemyrules drives, [`eslint-pattern-rules`](https://github.com/clirimajeti/eslint-pattern-rules), [`backend-pattern-rules`](https://github.com/clirimajeti/backend-pattern-rules) and [`archmyrules`](https://github.com/clirimajeti/archmyrules), as dependencies.
 
 The feedback loop's hooks ship as the [`codemyrules`](https://www.npmjs.com/package/codemyrules) npm package.
 The skill installs it when you set up the loop, or install it yourself:
@@ -53,10 +53,10 @@ Not on Claude Code? Open the install section for your harness:
 <details>
 <summary><strong>Install for pi</strong></summary>
 
-Install the skill and its two sub-skills with one command:
+Install the skill and its three sub-skills with one command:
 
 ```bash
-for s in codemyrules eslint-pattern-rules backend-pattern-rules; do npx skills add clirimajeti/$s -a pi; done
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s -a pi; done
 ```
 
 Then ask in your own words, as above.
@@ -68,10 +68,10 @@ pi loads it only in a trusted project: run `/trust` once, or start pi with `-a`.
 <details>
 <summary><strong>Install for opencode</strong></summary>
 
-Install the skill and its two sub-skills with one command:
+Install the skill and its three sub-skills with one command:
 
 ```bash
-for s in codemyrules eslint-pattern-rules backend-pattern-rules; do npx skills add clirimajeti/$s -a opencode; done
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s -a opencode; done
 ```
 
 Then ask in your own words, as above.
@@ -82,10 +82,10 @@ The skill installs the feedback loop as an opencode plugin in `.opencode/plugins
 <details>
 <summary><strong>Install for GitHub Copilot CLI</strong></summary>
 
-Install the skill and its two sub-skills with one command:
+Install the skill and its three sub-skills with one command:
 
 ```bash
-for s in codemyrules eslint-pattern-rules backend-pattern-rules; do npx skills add clirimajeti/$s -a github-copilot; done
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s -a github-copilot; done
 ```
 
 Then ask in your own words, as above.
@@ -97,10 +97,10 @@ Copilot runs repository hooks only in a trusted folder: trust the project when C
 <details>
 <summary><strong>Install for Gemini CLI</strong></summary>
 
-Install the skill and its two sub-skills with one command:
+Install the skill and its three sub-skills with one command:
 
 ```bash
-for s in codemyrules eslint-pattern-rules backend-pattern-rules; do npx skills add clirimajeti/$s -a gemini-cli; done
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s -a gemini-cli; done
 ```
 
 Then ask in your own words, as above.
@@ -112,10 +112,10 @@ Gemini runs project hooks only in a trusted folder: trust the project when Gemin
 <details>
 <summary><strong>Install for Codex, Cursor and others</strong></summary>
 
-Install the skill and its two sub-skills with one command:
+Install the skill and its three sub-skills with one command:
 
 ```bash
-for s in codemyrules eslint-pattern-rules backend-pattern-rules; do npx skills add clirimajeti/$s; done
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s; done
 ```
 
 The rules and the doc cleanup work in every harness.
@@ -152,7 +152,7 @@ With none of them it installs for Claude Code, and with more than one it asks yo
 ```
 
 The installer checks the config and refuses a broken one before it writes anything.
-Formats are `eslint`, `oxlint`, `ast-grep`, `ruff` and `psscriptanalyzer` (PowerShell 7, full tier only), and the tiers are `fast` (after every edit) and `full` (at the end of each turn); step 5 of [`SKILL.md`](skills/codemyrules/SKILL.md) has every option.
+Formats are `eslint`, `oxlint`, `ast-grep`, `ruff`, `psscriptanalyzer` (PowerShell 7, full tier only), and for architecture rules `dependency-cruiser`, `import-linter` and `junit` (the last two check the whole project, full tier only), and the tiers are `fast` (after every edit) and `full` (at the end of each turn); step 5 of [`SKILL.md`](skills/codemyrules/SKILL.md) has every option.
 It needs Node 22 or later and Claude Code, pi, opencode 2, the GitHub Copilot CLI or the Gemini CLI.
 
 </details>
@@ -160,8 +160,8 @@ It needs Node 22 or later and Claude Code, pi, opencode 2, the GitHub Copilot CL
 <details>
 <summary><strong>Install by hand</strong></summary>
 
-Copy `skills/codemyrules/` into your agent's skills folder, for example `~/.claude/skills/codemyrules/`, next to the two sub-skills.
-Copy all three: when a sub-skill is missing, the skill stops during the run and asks for the path to its `SKILL.md`.
+Copy `skills/codemyrules/` into your agent's skills folder, for example `~/.claude/skills/codemyrules/`, next to the three sub-skills.
+Copy all four: when a sub-skill is missing, the skill stops during the run and asks for the path to its `SKILL.md`.
 
 </details>
 
@@ -244,7 +244,9 @@ The method, the harness to rerun it on your own repo, and related work are in [a
 
 The [flowchart](#flowchart) at the end shows the same steps.
 
-1. **Detects your stacks** and maps each source root to its sub-skill.
+1. **Asks the scope**: code patterns (the default), architecture, or both, then automatic or manual.
+   Say "architecture" or "patterns" in the request, or pass `--architecture` or `--patterns`, and it does not ask.
+   **Detects your stacks** and maps each source root to its sub-skill.
 2. **Discovers candidates** through each sub-skill: your code's majority patterns, your decision records, the rules written as prose in your agent docs, and well-known rules your linters have but you don't use yet.
    A doc line the code no longer follows is raised as a question: update the doc to match the code, or enforce the doc.
 3. **Selects the rules** after one first question: automatic or manual.
@@ -269,6 +271,17 @@ CI stays green, and the feedback loop still applies the rule to new code, so the
 | Agent docs | `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.github/copilot-instructions.md`, `.github/instructions/`, `.cursor/rules/`, `.cursorrules`, `.windsurfrules` |
 | Docs linked from agent docs | `@file` imports and Markdown links to repo files, followed through linked files too (an `index.md` and the topic files it links) |
 | Code | majority patterns, and code that goes around the project's own helpers |
+
+## Architecture
+
+Pick "Architecture" or "Both" at the scope question, and codemyrules runs [archmyrules](https://github.com/clirimajeti/archmyrules) first.
+It reads the imports of your TypeScript, JavaScript, Python, Java and Kotlin code and proposes the layers, the module boundaries with their public APIs, and the rules against cycles that the code already follows.
+You confirm them in one model doc, `docs/architecture.md` (or `docs/architecture/model.md` when your team already owns that file).
+Then it writes each rule in a tool you already run, or one you approve: Nx, eslint-plugin-boundaries, `import/no-restricted-paths`, dependency-cruiser, import-linter, ArchUnit or Konsist.
+Old violations go into each tool's own baseline, so CI stays green and only new violations fail.
+In "Both", the pattern sub-skills leave layer, module-boundary and module-cycle rules to archmyrules.
+The feedback loop runs the architecture checks too, and the guard asks before an edit to the model doc, a rule, a test or a baseline.
+With nobody to answer, the model doc stays a draft, and only the clear rules that need no new dependency are built.
 
 ## The Feedback Loop
 
@@ -331,7 +344,8 @@ If your harness has hooks or a plugin API and you want it supported, open an iss
 ## What It Leaves Alone
 
 - **Anything you have not approved**: no rule, config change, doc edit, hook or baseline is written without your yes; choosing automatic mode is that yes for the recommended rules, the loop and the baseline, never for a doc edit.
-- **Build files and lockfiles**, as in both sub-skills.
+- **Build files and lockfiles**, as in the pattern sub-skills; archmyrules adds a dev or test dependency only after your yes, never in a run with nobody to answer.
+- **Architecture rules your team wrote**: archmyrules records them and never edits or removes them.
 - **Your agent docs**, except the lines you approve deleting, shortening or moving.
 
 ## Development
@@ -357,13 +371,13 @@ skills/codemyrules/
     ├── gemini.mjs              # Gemini CLI adapter: hooks with the guard, shell guard and both tiers
     └── test/                   # node:test suites, and release-check.mjs
 evals/                          # claude plugin eval cases for the skill
-scripts/eval.sh                 # runs them, with the two sub-skill plugins staged next to it
+scripts/eval.sh                 # runs them, with the three sub-skill plugins staged next to it
 ```
 
 Run the tests with `npm test`.
 Before a release, `npm run release-check` packs the package, installs it into a throwaway npm prefix and drives a few headless Claude Code sessions (Haiku) against it in a throwaway repo; it needs `claude` logged in and takes about a minute.
 To run the hooks from a working copy, run `npm link` in the repository root: the global `codemyrules` command then points at it, and a reinstall in a test project pins a copy of it (reinstall after each change).
-`npm run eval` runs the skill's eval cases with `claude plugin eval` (pass `-- --runs 3` and the like through); it copies the two sibling sub-skill checkouts into `.eval-deps/` first, because an eval loads no other plugins.
+`npm run eval` runs the skill's eval cases with `claude plugin eval` (pass `-- --runs 3` and the like through); it copies the three sibling sub-skill checkouts into `.eval-deps/` first, because an eval loads no other plugins.
 A release bumps the version in `package.json`, `.claude-plugin/plugin.json` and `SKILL.md` (a test checks they match) and pushes that commit.
 Once the test workflow is green on Linux, macOS and Windows, `npm publish` follows (it runs `npm test` first and stops when a test fails), and then the tag: `git tag v<version> && git push origin v<version>`.
 For the minute between the push and the publish the skill names a version that npm does not have yet.
@@ -387,6 +401,7 @@ flowchart TD
 
 - [eslint-pattern-rules](https://github.com/clirimajeti/eslint-pattern-rules) - the frontend sub-skill.
 - [backend-pattern-rules](https://github.com/clirimajeti/backend-pattern-rules) - the backend sub-skill.
+- [archmyrules](https://github.com/clirimajeti/archmyrules) - the architecture sub-skill.
 - [agent-rules-bench](https://github.com/clirimajeti/agent-rules-bench) - the benchmark behind the defaults.
 
 ## License

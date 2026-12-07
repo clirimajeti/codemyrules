@@ -19,6 +19,16 @@ export function recordEdited(cwd, sessionId, files, base = headCommit(cwd)) {
 }
 const turnBase = (cwd, sessionId) => { try { return fs.readFileSync(turnBaseFile(cwd, sessionId), 'utf8').trim() || 'HEAD'; } catch { return 'HEAD'; } };
 
+// project-scope findings that belong to this turn: they name an edited file (equal, or the edited path ends with /<file>),
+// or name no file and an edited file has the linter's extension; line ranges do not apply
+function projectFindings({ extensions, findings }, edited) {
+  const is = (e, name) => e === name || e.endsWith(`/${name}`);
+  // a Python module a.b is a/b.py, or the package a/b/__init__.py
+  const names = (file) => (file.endsWith('.py') ? [file, `${file.slice(0, -3)}/__init__.py`] : [file]);
+  const mineFile = (f) => (f.file === '' ? edited.some((e) => extensions.includes(path.extname(e))) : edited.some((e) => names(f.file).some((n) => is(e, n))));
+  return findings.filter((f) => f.severity === 'error' && mineFile(f));
+}
+
 // After an edit: fast linters on the file, errors on changed lines only.
 // info: setup problems to show quietly; notes: linter failures; findings: errors that should go back to the agent.
 export function lintEdited(cwd, sessionId, filePath) {
@@ -36,7 +46,7 @@ export function lintEdited(cwd, sessionId, filePath) {
 export function lintFast(cwd, sessionId, files, result = { info: [], notes: [], findings: [] }) {
   if (!files.length) return result;
   let linters;
-  try { linters = readLoopConfig(cwd).linters.filter((l) => l.tier === 'fast'); } catch (e) {
+  try { linters = readLoopConfig(cwd).linters.filter((l) => l.tier === 'fast' && l.scope !== 'project'); } catch (e) {
     result.info.push(`codemyrules: loop.json could not be read (${firstLine(e)})`);
     return result;
   }
@@ -75,8 +85,8 @@ export function lintTurn(cwd, sessionId, sentBack) {
   try { linters = readLoopConfig(cwd).linters; } catch (e) {
     return pass([`codemyrules: loop.json could not be read (${firstLine(e)})`]);
   }
-  const { findings, notes } = runLinters(cwd, linters, files, BUDGET_MS.turn);
-  const mine = onChangedLines(findings, changed);
+  const { findings, notes, project = [] } = runLinters(cwd, linters, files, BUDGET_MS.turn);
+  const mine = [...onChangedLines(findings, changed), ...project.flatMap((p) => projectFindings(p, files))];
   if (!mine.length) return pass(notes);
   if (retried) return done({ action: 'report', findings: mine, notes });
   logFindings(cwd, mine, 'turn');

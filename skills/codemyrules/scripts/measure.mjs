@@ -59,6 +59,35 @@ export function docTokens(cwd) {
   return { files, total: always + onDemand, always, onDemand };
 }
 
+const MODEL_FILE = 'docs/architecture.md';
+
+// The architecture model (written by archmyrules): a JSON block between two marker comments.
+// Found by marker, docs/architecture.md first, then any .md file git knows or would track (not ignored); outside git only that file is read.
+export function architectureNumbers(cwd) {
+  const r = spawnSync('git', ['-c', 'core.quotepath=off', 'ls-files', '--cached', '--others', '--exclude-standard', '*.md'], { cwd, encoding: 'utf8', maxBuffer: 1 << 28 });
+  const tracked = r.status === 0 ? [...new Set(r.stdout.split('\n').filter(Boolean))] : [MODEL_FILE];
+  let note;
+  for (const file of [MODEL_FILE, ...tracked.filter((f) => f !== MODEL_FILE).sort()]) {
+    let text = '';
+    try { text = fs.readFileSync(path.join(cwd, file), 'utf8'); } catch { continue; }
+    // a marker counts only alone on its line, so prose and code spans that mention it do not
+    const lines = text.split('\n').map((l) => l.trim());
+    const open = lines.indexOf('<!-- archmyrules:model -->');
+    const close = lines.indexOf('<!-- /archmyrules:model -->', open + 1);
+    if (open < 0 || close < 0) continue;
+    try {
+      const model = JSON.parse(lines.slice(open + 1, close).join('\n').match(/```json\s*([\s\S]*?)```/)[1]);
+      if (model.archmyrules !== 1) throw new Error('not a model');
+      const rules = model.sections.flatMap((sec) => sec.rules ?? []);
+      return { architecture: { rules: rules.length, baselined: rules.reduce((n, x) => n + (x.violations ?? []).length, 0), status: model.status } };
+    } catch {
+      note ??= `${file}: the archmyrules model block is not valid, architecture numbers skipped`;
+    }
+  }
+  if (note) return { note };
+  return {};
+}
+
 export function logStats(cwd) {
   const stats = { total: 0, byRule: {}, byEvent: { edit: 0, turn: 0 }, files: {}, ruleEvents: {} };
   let raw = '';
@@ -85,7 +114,9 @@ function baseline(dir, rulesFile) {
   const out = path.join(dir, CONFIG_DIR, 'baseline.json');
   fs.mkdirSync(path.dirname(out), { recursive: true });
   const d = docTokens(dir);
-  fs.writeFileSync(out, JSON.stringify({ date: new Date().toISOString(), docTokens: d.total, alwaysTokens: d.always, onDemandTokens: d.onDemand, rules }, null, 2) + '\n');
+  const { architecture, note } = architectureNumbers(dir);
+  if (note) console.log(`note: ${note}`);
+  fs.writeFileSync(out, JSON.stringify({ date: new Date().toISOString(), docTokens: d.total, alwaysTokens: d.always, onDemandTokens: d.onDemand, rules, ...(architecture && { architecture }) }, null, 2) + '\n');
   console.log(`baseline written: ${out}`);
 }
 
@@ -130,6 +161,15 @@ function report(dir) {
   const ids = new Set([...Object.keys(b.rules), ...Object.keys(stats.byRule)]);
   console.log(`rules: ${Object.keys(b.rules).length} -> ${ids.size}`);
   for (const id of ids) console.log(`  ${id}: ${b.rules[id] ?? 0} open at baseline, ${stats.byRule[id] ?? 0} logged failures since`);
+  const { architecture: arch, note } = architectureNumbers(dir);
+  if (note) console.log(`note: ${note}`);
+  const was = b.architecture;
+  const change = (x, y) => (x === undefined || x === y ? `${y}` : `${x} -> ${y}`);
+  if (arch) {
+    console.log(`architecture rules: ${change(was?.rules, arch.rules)}, baselined violations: ${change(was?.baselined, arch.baselined)}, status: ${change(was?.status, arch.status)}`);
+  } else if (was && !note) {
+    console.log(`architecture: the baseline had ${was.rules} rules and ${was.baselined} baselined violations, no model found now`);
+  }
   console.log(`failures logged: ${stats.total} (edit: ${stats.byEvent.edit}, turn: ${stats.byEvent.turn})`);
   const tips = advice(b, stats, now);
   if (tips.length) console.log(`advice:\n${tips.map((t) => `  - ${t}`).join('\n')}`);

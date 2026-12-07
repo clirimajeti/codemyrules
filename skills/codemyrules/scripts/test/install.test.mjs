@@ -666,3 +666,24 @@ test('status names a gemini hook command it cannot read instead of printing unde
   assert.doesNotMatch(out, /undefined/);
   assert.match(out, /^gemini: .*but they run an unreadable command, which is missing; reinstall$/m);
 });
+
+test('validateLoopConfig: project scope needs no {files} and the full tier; import-linter and junit are project scope', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
+  try {
+    const node = process.execPath;
+    const il = { name: 'import-linter', format: 'import-linter', scope: 'project', command: [node, '-m', 'lint-imports'], extensions: ['.py'], tier: 'full' };
+    const errs = (l) => validateLoopConfig({ linters: [l], protect: [] }, dir).join('\n');
+    assert.equal(errs(il), '');
+    assert.match(errs({ ...il, command: [node, '{files}'] }), /linters\[0\].*scope "project".*\{files\}/);
+    assert.match(errs({ ...il, tier: 'fast' }), /linters\[0\].*scope "project".*full tier/);
+    assert.match(errs({ ...il, scope: undefined }), /linters\[0\].*import-linter.*scope "project"/);
+    assert.match(errs({ ...il, scope: 'repo' }), /linters\[0\]\.scope is "repo"/);
+    const junit = { name: 'arch-tests', format: 'junit', scope: 'project', command: [node, 'test'], extensions: ['.java'], tier: 'full', report: 'build/test-results/test/TEST-*.xml' };
+    assert.equal(errs(junit), '');
+    assert.match(errs({ ...junit, report: undefined }), /junit.*report/);
+    assert.match(errs({ ...junit, report: '../x/TEST-*.xml' }), /\.\./);
+    const dc = { name: 'depcruise', format: 'dependency-cruiser', command: [node, 'depcruise', '--output-type', 'json', '{files}'], extensions: ['.ts'], tier: 'fast' };
+    assert.equal(errs(dc), '');
+    assert.match(errs({ ...dc, report: 'x.xml' }), /report.*only.*junit/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

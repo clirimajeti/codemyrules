@@ -24,6 +24,12 @@
       "source": { "source": "github", "repo": "clirimajeti/backend-pattern-rules" },
       "description": "Sub-skill for Java, Kotlin, Python, Go, C#, PHP, Rust, Ruby and PowerShell: turns a codebase's conventions into ast-grep or native lint rules with tests.",
       "category": "engineering"
+    },
+    {
+      "name": "archmyrules",
+      "source": { "source": "github", "repo": "clirimajeti/archmyrules" },
+      "description": "Sub-skill for architecture in TypeScript, JavaScript, Python, Java and Kotlin: infers layers, module boundaries and cycles, confirms them in a model doc and enforces them in the project's own tools with baselines.",
+      "category": "engineering"
     }
   ]
 }

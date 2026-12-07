@@ -47,6 +47,38 @@ The budget is shared by all linters of one check, 10 seconds after an edit and 6
 A linter past the budget is killed with `SIGKILL`, so one that ignores `SIGTERM` cannot keep the hook waiting.
 Outside a git repository the hooks do nothing.
 
+## Architecture formats and project scope
+
+Three more `format` values read architecture checks, for the archmyrules sub-skill:
+- `dependency-cruiser`: JSON from `depcruise --output-type json {files}`.
+  The message is the violated rule's `comment` (the rule is found by name in `summary.ruleSetUsed.forbidden`), or `imports <target>` when it has none.
+  It runs with `{files}` like any file-scope linter, in the fast or the full tier.
+- `import-linter`: the text report of `lint-imports`.
+  The loop runs it with `COLUMNS=10000`, so rich does not wrap long edges.
+  It reads forbidden, layers and independence output.
+  Each importing module of a broken contract is one finding, with the contract name as the rule and the dotted module as a path suffix (`a.b.c` is `a/b/c.py`, and also matches `a/b/c/__init__.py`).
+- `junit`: the JUnit XML that a test run writes, for JVM architecture tests (ArchUnit, Konsist).
+  The linter has `"report": "<glob relative to the linter's cwd>"`, for example `build/test-results/test/TEST-*.xml` or `target/surefire-reports/TEST-*.xml`.
+  The command is the plain test command, with no shell and no `cat`.
+  After it exits, the loop reads every file that matches the glob and is not older than the moment the command started; it ignores stdout.
+  A non-zero exit is normal, since failing tests exit non-zero.
+  One `*` per path segment is supported in the glob; absolute paths, `..` and `\` are refused.
+  When no file matches the glob, the hook prints a note, so a wrong path is visible; report files up to 2 seconds older than the command start still count.
+  Each source reference in a failure message (`(Foo.java:12)`, or an absolute `.../X.kt:12`) is one finding, with the package path and file name as path suffix and the test case name as rule; a failure without a reference is one finding for the whole project (`file` empty).
+
+`import-linter` and `junit` linters have `"scope": "project"`.
+A project-scope linter checks the whole project, so its command has no `{files}`, it must be in the `full` tier, and the installer refuses anything else.
+The loop runs it once, at the end of the turn, when at least one edited file has one of its `extensions`.
+The fast tier never runs project-scope linters.
+
+Project-scope findings do not use changed lines.
+A finding blocks when its file is an edited file, or an edited file path ends with `/<file>`, so a suffix such as `com/acme/Foo.java` matches `src/main/java/com/acme/Foo.java`.
+A finding with no file blocks when an edited file has one of the linter's extensions.
+A project-scope run that exits non-zero and finds nothing (a build error, a missing config) is not counted as clean: the hook prints one `codemyrules: <name> failed: <reason>` line instead.
+
+JVM architecture tests belong in the full tier only when one filtered run takes less than 30 seconds, for example `./gradlew test --tests '*ArchitectureTest'`.
+A slower run belongs in CI only.
+
 ## The guard
 
 A `PreToolUse` hook on `Edit|Write|MultiEdit` checks each edit before it happens.
@@ -65,7 +97,7 @@ It turns these into a permission prompt (`permissionDecision: "ask"`), so only t
   It compares the suppressions before and after the edit, so swapping one ignore comment for another, or adding a rule name to an existing one, also asks.
   An ignore comment on a line of its own counts together with the next line of code, so moving it onto other code also asks.
   Prose files (`.md`, `.mdx`, `.rst`, `.txt`, `.adoc`) are left out, so docs can name an ignore comment; a string literal in code that holds one still asks.
-- an edit to the lint settings inside a shared build file: `eslintConfig` and `eslintIgnore` in `package.json`, and the `[tool.ruff]`, `[tool.mypy]`, `[tool.pylint]`, `[flake8]` and similar sections in `pyproject.toml`, `setup.cfg` and `tox.ini`; any other edit to those files passes
+- an edit to the lint settings inside a shared build file: `eslintConfig` and `eslintIgnore` in `package.json`, and the `[tool.ruff]`, `[tool.mypy]`, `[tool.pylint]`, `[flake8]`, import-linter (`[importlinter]`, `[importlinter:contract:<name>]`, `[tool.importlinter]`) and similar sections in `pyproject.toml`, `setup.cfg` and `tox.ini`; any other edit to those files passes
 - an edit to a path in `protect`: the lint configs, rule folders and baseline files; the path is taken as stored on disk, so `ESLint.Config.js` on a case-insensitive file system (macOS, Windows) is `eslint.config.js`
 - an edit to `.claude/codemyrules/` itself, to `.claude/settings.local.json`, to `.pi/extensions/codemyrules.js`, to `.opencode/plugins/codemyrules.js` or to `.github/hooks/codemyrules.json`
 - an edit to `.gemini/settings.json`: it is part of the protected setup in every codemyrules project, whatever harness is used, so an agent edit to it asks the user and a shell change to it sends the agent back

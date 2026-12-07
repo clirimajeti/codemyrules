@@ -1,7 +1,7 @@
 ---
 tags: [codemyrules]
-# codemyrules depends on two sibling plugins, which an eval cannot resolve; `npm run eval` copies them into .eval-deps/
-plugins: [../.., ../../.eval-deps/eslint-pattern-rules, ../../.eval-deps/backend-pattern-rules]
+# codemyrules depends on three sibling plugins, which an eval cannot resolve; `npm run eval` copies them into .eval-deps/
+plugins: [../.., ../../.eval-deps/eslint-pattern-rules, ../../.eval-deps/backend-pattern-rules, ../../.eval-deps/archmyrules]
 max_turns: 80
 timeout_seconds: 1800
 allowed_tools: [Read, Glob, Grep, Skill, Write, Edit, Bash]

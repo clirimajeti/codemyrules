@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Source: built by hand from the JUnit XML that Gradle 8.x writes (build/test-results/test/TEST-*.xml, schema in
+  https://github.com/testmoapp/junitxml and Gradle's JUnitXmlResultWriter) around an ArchUnit 1.x violation message
+  (https://github.com/TNG/ArchUnit, FailureMessages / "Architecture Violation [Priority: MEDIUM]"). No tool run.
+-->
+<testsuite name="com.acme.ArchitectureTest" tests="3" skipped="0" failures="2" errors="0" timestamp="2026-12-05T10:00:00" hostname="ci" time="1.2">
+  <properties/>
+  <testcase name="webMustNotUseDb" classname="com.acme.ArchitectureTest" time="0.8">
+    <failure message="java.lang.AssertionError: Architecture Violation [Priority: MEDIUM] - Rule &apos;classes that reside in a package &apos;..web..&apos; should not depend on classes that reside in a package &apos;..db..&apos;&apos; was violated (2 times):&#10;Method &lt;com.acme.web.OrderController.list()&gt; calls method &lt;com.acme.db.OrderRepo.findAll()&gt; in (OrderController.java:27)&#10;Field &lt;com.acme.web.Page.repo&gt; has type &lt;com.acme.db.OrderRepo&gt; in (Page.kt:9)" type="java.lang.AssertionError">java.lang.AssertionError: Architecture Violation
+	at com.acme.ArchitectureTest.webMustNotUseDb(ArchitectureTest.java:15)
+</failure>
+  </testcase>
+  <testcase name="konsistRule" classname="com.acme.ArchitectureTest" time="0.2">
+    <failure message="Assert failed: /home/ci/work/acme/src/main/kotlin/com/acme/domain/Order.kt:14:1 must not import com.acme.web" type="java.lang.AssertionError"/>
+  </testcase>
+  <testcase name="noReference" classname="com.acme.ArchitectureTest" time="0.1">
+    <failure message="expected: &lt;1&gt; but was: &lt;2&gt;" type="org.opentest4j.AssertionFailedError"/>
+  </testcase>
+  <testcase name="fine" classname="com.acme.ArchitectureTest" time="0.1"/>
+</testsuite>

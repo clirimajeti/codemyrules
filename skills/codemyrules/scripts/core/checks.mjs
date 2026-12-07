@@ -47,7 +47,7 @@ function addsSuppression(rel, oldTexts, newTexts) {
 }
 
 // Shared build files that can carry lint settings; only those settings are compared, so other edits there pass.
-const LINT_SECTION = /^\[\[?(?:tool\.)?(?:ruff|pylint|mypy|pyright|basedpyright|flake8|pycodestyle|pyflakes|pydocstyle|bandit)\b/;
+const LINT_SECTION = /^\[\[?(?:tool\.)?(?:ruff|pylint|mypy|pyright|basedpyright|flake8|pycodestyle|pyflakes|pydocstyle|bandit|importlinter)\b/;
 function lintSettings(rel, text) {
   const base = path.posix.basename(rel);
   if (base === 'package.json') {
