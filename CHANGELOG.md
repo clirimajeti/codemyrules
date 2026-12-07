@@ -5,6 +5,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-07
+
+### Added
+
+- Architecture scope: codemyrules first asks the scope (code patterns, architecture or both), then the mode.
+  The architecture scope runs the new sub-skill [archmyrules](https://github.com/clirimajeti/archmyrules), which infers the layers, module boundaries, isolated modules and cycles from the imports, confirms them in `docs/architecture.md` and enforces them in the tools the project already runs, with baselines.
+- eslint-pattern-rules and backend-pattern-rules ask whether to hand a named architecture convention to archmyrules, and no longer build layer, boundary or cycle rules themselves.
+- The loop reads the output of architecture tools: `dependency-cruiser`, `import-linter` (layers and independence) and `junit` reports from test-based tools such as ArchUnit and Konsist.
+  A linter with `scope: project` runs on the whole project at the end of the turn, for tools that cannot check single files.
+- `measure.mjs report` counts the architecture rules and their baselined violations, then and now.
+- The plugin has an icon for the plugin directory, and the repository has a logo kit and a banner.
+- `install.mjs` and `measure.mjs` accept `--opt=value` as well as `--opt value`.
+
+### Fixed
+
+- A JUnit report that names the project by another form of its path (a Windows 8.3 short name such as `RUNNER~1`, or macOS `/var` for `/private/var`) now gets its findings made relative to the project.
+
+### Known issues
+
+- archmyrules does not count isolation between sub-modules of one module (siblings that share only through `common`); it lists such doc statements in its report.
+- A JVM architecture test that runs longer than 30 seconds gets no loop entry; it runs in CI only.
+
 ## [0.9.3] - 2026-11-30
 
 ### Added
