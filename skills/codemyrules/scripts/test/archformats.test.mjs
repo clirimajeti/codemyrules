@@ -183,7 +183,8 @@ test('runLinters junit: an absolute path in a finding is made relative to the pr
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-abs-'));
   try {
     fs.mkdirSync(path.join(dir, 'r'));
-    const abs = path.join(fs.realpathSync(dir), 'tools', 'Gen.kt');
+    // the unresolved temp path: a report can name the project by another form of its path (Windows `RUNNER~1`, macOS `/var`)
+    const abs = path.join(dir, 'tools', 'Gen.kt');
     fs.writeFileSync(path.join(dir, 'r', 'TEST-a.xml'), `<testsuite><testcase name="t"><failure message="bad ${abs}:5"/></testcase></testsuite>`);
     const l = { name: 'ju', format: 'junit', scope: 'project', tier: 'full', extensions: ['.kt'], report: 'r/TEST-*.xml', command: [process.execPath, '-e', '0'] };
     assert.deepEqual(runLinters(dir, [l], ['tools/Gen.kt'], 20000).project[0].findings.map((f) => f.file), ['tools/Gen.kt']);

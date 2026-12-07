@@ -229,8 +229,13 @@ export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
         // 2 s of slack: some file systems store coarse times
         found = reports.filter((f) => fs.statSync(f).mtimeMs >= started - 2000)
           .flatMap((f) => arch.parseJunit(fs.readFileSync(f, 'utf8')))
-          // an absolute path outside a source set, made relative to the project when it is inside
-          .map((f) => (path.isAbsolute(f.file) && !path.relative(realPath(cwd), f.file).startsWith('..') ? { ...f, file: relFile(cwd, f.file) } : f));
+          // an absolute path outside a source set, made relative to the project when it is inside; both sides resolved,
+          // since a report can name the project by another form of its path (Windows 8.3 `RUNNER~1`, macOS `/var`)
+          .map((f) => {
+            if (!path.isAbsolute(f.file)) return f;
+            const rel = relFile(cwd, f.file);
+            return rel.startsWith('..') || path.isAbsolute(rel) ? f : { ...f, file: rel };
+          });
       } else found = parseLinterOutput(l.format, r.stdout, cwd, base);
       // a project-scope run that failed and found nothing (a build error, a missing config) is not a clean run
       if (arch.PROJECT_FORMATS.includes(l.format) && !found.length && r.status !== 0) throw new Error(`exit code ${r.status}`);
