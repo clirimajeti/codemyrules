@@ -14,12 +14,55 @@ Every check is silent when clean, so a passing check costs no tokens.
 
 ast-grep and an ESLint daemon (`eslint_d`) answer in milliseconds, so they can run after every edit.
 A cold ESLint start takes seconds, mostly Node startup and config loading, so plain ESLint runs once per turn.
-Gradle detekt and Error Prone need a JVM build and never run in a hook.
+A Gradle or Maven build never runs in a hook, so Gradle detekt and Error Prone stay in CI.
+The detekt command-line tool starts without a build in one to two seconds, so it runs once per turn (see "detekt" below).
 
 The fast check records each file it sees in `.claude/codemyrules/turn-<session>.txt`, and the end-of-turn check lints only those files, so uncommitted work from before the turn never blocks.
 The end-of-turn check deletes that list when it lets the turn end.
 Files changed through `Bash` or `NotebookEdit` (a formatter, `sed`, a code generator) are recorded by the shell guard below, so the end-of-turn check lints them too.
 Credential files (`.env*`, `.envrc`, SSH keys, `*.pem` / `*.key`, `.aws/`, `.kube/`, `.netrc`, `.npmrc`, `*.tfvars`, the full list is `secret-patterns.json`) are never read, diffed or passed to a linter by any check.
+
+## detekt
+
+The loop runs the detekt command-line tool on the edited Kotlin files, with `"format": "sarif"`.
+Every SARIF result blocks except level `note` or `none`: detekt fails the build on any issue, and detekt 2 leaves the level out.
+
+| | detekt 1.x | detekt 2.x |
+|---|---|---|
+| files in `--input` | `"{files-comma}"` | `"{files-joined}"` (`:`, `;` on Windows) |
+| main class | `io.gitlab.arturbosch.detekt.cli.Main` | `dev.detekt.cli.Main` |
+| paths in the SARIF report | `file://` URIs | relative to the folder it ran in |
+
+Both write SARIF only to a file, so the command has `"--report", "sarif:{report}"`.
+Both take several configs, a later one overriding an earlier one key by key: a repeated `--config` in detekt 2, one `--config a.yml,b.yml` in detekt 1.
+`--includes` and `--excludes` do nothing when detekt gets single files (detekt 1), so the loop's own `"exclude"` and `"cwd"` decide which files an entry gets.
+
+Two ways to start it:
+
+- **The released tool**, when the project has no detekt rules of its own: `detekt-cli` from the detekt release zip, Homebrew, Scoop or SDKMAN, in the version the build uses, as the first element of `command`.
+- **The project's own detekt and rules**, when the build adds `detektPlugins`: a Gradle task writes a Java argument file with the class path of the `detekt` configuration (the tool) and the `detektPlugins` jars, and the loop runs `java @<file>`.
+  Each developer runs the task once, and again after a detekt version change; the installer refuses the config while the file is missing.
+  The `java` on `PATH` must be new enough for the project's rule jars.
+
+```kotlin
+// in a build file that applies the detekt plugin; writes build/detekt-loop/detekt.args in the root project
+tasks.register("detektLoopArgs") {
+    val tool: FileCollection = configurations["detekt"]
+    val plugins: FileCollection = configurations["detektPlugins"]
+    val out = rootProject.layout.buildDirectory.file("detekt-loop/detekt.args")
+    inputs.files(tool, plugins)
+    outputs.file(out)
+    doLast {
+        // forward slashes: a backslash is an escape character inside quotes in a Java argument file
+        fun cp(files: FileCollection) = files.joinToString(File.pathSeparator) { it.invariantSeparatorsPath }
+        val pluginArg = if (plugins.isEmpty) "" else "--plugins \"${cp(plugins)}\"\n"
+        out.get().asFile.writeText("-cp \"${cp(tool)}\"\ndev.detekt.cli.Main\n$pluginArg")
+    }
+}
+```
+
+For detekt 1, write `io.gitlab.arturbosch.detekt.cli.Main` and join the plugin jars with commas.
+A module whose build passes its own config or baseline gets its own entry with `"cwd"` set to the module, its configs in the build's order and its `--baseline`; the general entry lists the module in `"exclude"`.
 
 ## What blocks
 

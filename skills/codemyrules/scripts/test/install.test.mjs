@@ -687,3 +687,17 @@ test('validateLoopConfig: project scope needs no {files} and the full tier; impo
     assert.match(errs({ ...dc, report: 'x.xml' }), /report.*only.*junit/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('validateLoopConfig: joined file placeholders, exclude, and a java argument file that must exist', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
+  try {
+    const detekt = (extra = {}, command = ['java', '@build/detekt.args', '--input', '{files-joined}', '--report', 'sarif:{report}']) => ({ linters: [{ name: 'detekt', format: 'sarif', command, extensions: ['.kt'], tier: 'full', ...extra }], protect: [] });
+    assert.match(validateLoopConfig(detekt(), dir).join('\n'), /the argument file "build\/detekt.args" does not exist/);
+    fs.mkdirSync(path.join(dir, 'build'));
+    fs.writeFileSync(path.join(dir, 'build/detekt.args'), '-cp x\nMain\n');
+    assert.deepEqual(validateLoopConfig(detekt(), dir), []);
+    assert.deepEqual(validateLoopConfig(detekt({ exclude: ['mod/**'] }, ['java', '@build/detekt.args', '--input', '{files-comma}']), dir), []);
+    assert.match(validateLoopConfig(detekt({ exclude: 'mod/**' }), dir).join('\n'), /exclude must be a list/);
+    assert.match(validateLoopConfig(detekt({}, ['java', '@build/detekt.args', '--input', 'src']), dir).join('\n'), /must contain the element "\{files\}"/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

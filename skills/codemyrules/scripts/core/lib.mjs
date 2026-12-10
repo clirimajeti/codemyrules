@@ -1,6 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as psa from './psscriptanalyzer.mjs';
 import * as arch from './archformats.mjs';
 
@@ -163,6 +165,16 @@ const parsers = {
     ruleId: String(d.code ?? 'oxlint').replace(/^(.+?)\((.+)\)$/, '$1/$2'),
     message: d.message, severity: d.severity === 'error' ? 'error' : 'warning',
   })),
+  // SARIF 2.1 (detekt and others): a path is a file:// URI or relative to the folder the linter ran in.
+  // Every result blocks except level note or none: detekt fails the build on any issue, and leaves level out in 2.x.
+  sarif: (data, cwd, base) => (data.runs ?? []).flatMap((run) => (run.results ?? []).map((r) => {
+    const loc = r.locations?.[0]?.physicalLocation;
+    const uri = loc?.artifactLocation?.uri ?? '';
+    return {
+      file: relFile(cwd, uri.startsWith('file:') ? fileURLToPath(uri) : decodeURIComponent(uri), base), line: loc?.region?.startLine ?? 0,
+      ruleId: r.ruleId ?? run.tool?.driver?.name ?? 'sarif', message: r.message?.text ?? '', severity: ['note', 'none'].includes(r.level) ? 'warning' : 'error',
+    };
+  })),
   'dependency-cruiser': (data, cwd, base) => arch.parseDependencyCruiser(data).map((f) => ({ ...f, file: relFile(cwd, f.file, base) })),
   [psa.FORMAT]: (data, cwd, base) => psa.findings(data).map((f) => ({ ...f, file: relFile(cwd, f.file, base) })),
 };
@@ -206,13 +218,20 @@ export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
     // a linter with a cwd (one package of a monorepo) runs there, on its own files only, named relative to it
     const base = l.cwd ? path.join(cwd, l.cwd) : cwd;
     const inside = (f) => { const r = path.relative(base, path.join(cwd, f)); return !r.startsWith('..') && !path.isAbsolute(r); };
-    const mine = files.filter((f) => !isSecretFile(f) && l.extensions.includes(path.extname(f)) && (!l.cwd || inside(f)));
+    // exclude: project-relative globs this linter skips, such as a module another entry covers with its own config
+    const mine = files.filter((f) => !isSecretFile(f) && l.extensions.includes(path.extname(f)) && (!l.cwd || inside(f)) && !(l.exclude ?? []).some((p) => matchesPattern(f, p)));
     if (!mine.length) continue;
     const timeout = deadline - Date.now();
     if (timeout <= 0) { notes.push(`codemyrules: ${l.name} skipped: time budget ${budget / 1000}s used up`); continue; }
     const isProject = l.scope === 'project';
     const args = l.cwd ? mine.map((f) => path.relative(base, path.join(cwd, f))) : mine;
-    const command = l.command.flatMap((a) => (a === '{files}' ? args : [a]));
+    // {files-joined}: one argument, joined with the path separator (detekt 2); {files-comma}: joined with commas (detekt 1);
+    // {report}: a fresh file the linter writes its report to, read instead of stdout (detekt writes SARIF only to a file)
+    const report = l.command.some((a) => a.includes('{report}')) ? path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'codemyrules-')), 'report') : null;
+    const command = l.command.flatMap((a) => (a === '{files}' ? args
+      : a === '{files-joined}' ? [args.join(path.delimiter)]
+        : a === '{files-comma}' ? [args.join(',')]
+          : [report ? a.replaceAll('{report}', report) : a]));
     const started = Date.now();
     // SIGKILL: a linter that ignores SIGTERM would otherwise keep the hook waiting
     // lint-imports prints through rich, which wraps at 80 columns when stdout is no terminal: a wide one keeps each edge on one line
@@ -236,13 +255,20 @@ export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
             const rel = relFile(cwd, f.file);
             return rel.startsWith('..') || path.isAbsolute(rel) ? f : { ...f, file: rel };
           });
+      } else if (report) {
+        let text;
+        try { text = fs.readFileSync(report, 'utf8'); } catch { throw new Error(`exit code ${r.status}, no report written`); }
+        found = parseLinterOutput(l.format, text, cwd, base);
       } else found = parseLinterOutput(l.format, r.stdout, cwd, base);
       // a project-scope run that failed and found nothing (a build error, a missing config) is not a clean run
       if (arch.PROJECT_FORMATS.includes(l.format) && !found.length && r.status !== 0) throw new Error(`exit code ${r.status}`);
       (isProject ? project.push({ extensions: l.extensions, findings: found }) : findings.push(...found));
     } catch (e) {
-      const reason = (r.error ? '' : (r.stderr || '').split('\n')[0].trim()) || e.message.split('\n')[0];
+      // the JVM prints WARNING lines (deprecated Unsafe, native access) before the real error
+      const reason = (r.error ? '' : (r.stderr || '').split('\n').map((x) => x.trim()).find((x) => x && !x.startsWith('WARNING:'))) || e.message.split('\n')[0];
       notes.push(`codemyrules: ${l.name} failed: ${reason}`);
+    } finally {
+      if (report) fs.rmSync(path.dirname(report), { recursive: true, force: true });
     }
   }
   // present only when a project-scope linter ran
@@ -294,7 +320,8 @@ export function readLoopConfig(cwd) {
   }
   const list = (v) => (Array.isArray(v) ? v : []);
   return {
-    linters: list(raw?.linters).filter((l) => Array.isArray(l?.command) && Array.isArray(l.extensions) && (l.cwd === undefined || typeof l.cwd === 'string')),
+    linters: list(raw?.linters).filter((l) => Array.isArray(l?.command) && Array.isArray(l.extensions) && (l.cwd === undefined || typeof l.cwd === 'string')
+      && (l.exclude === undefined || (Array.isArray(l.exclude) && l.exclude.every((p) => typeof p === 'string')))),
     protect: list(raw?.protect).filter((p) => typeof p === 'string'),
   };
 }

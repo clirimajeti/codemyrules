@@ -439,3 +439,39 @@ test('formatFindings sends one line per finding, cut at 1000 characters', () => 
 test('splitOptions: --opt=value parses like --opt value', () => {
   assert.deepEqual(splitOptions(['dir', '--config=a=b.json', '--apply', '-c=x']), ['dir', '--config', 'a=b.json', '--apply', '-c=x']);
 });
+
+test('parseLinterOutput reads SARIF: file URIs and paths relative to the run folder, every level but note and none blocks', () => {
+  withTmp((dir) => {
+    const real = fs.realpathSync(dir);
+    const result = (uri, level, line = 3) => ({ ruleId: 'detekt.style.MagicNumber', ...(level && { level }), message: { text: 'magic' }, locations: [{ physicalLocation: { artifactLocation: { uri }, region: { startLine: line } } }] });
+    const sarif = JSON.stringify({ runs: [{ tool: { driver: { name: 'detekt' } }, results: [
+      result(`file://${real}/a/A.kt`, 'warning'), result('b/B.kt'), result('b/B.kt', 'note'), result('c/My%20File.kt', 'error'),
+      { message: { text: 'no location' } },
+    ] }] });
+    assert.deepEqual(parseLinterOutput('sarif', sarif, dir).map((f) => [f.file, f.line, f.ruleId, f.severity]), [
+      ['a/A.kt', 3, 'detekt.style.MagicNumber', 'error'], ['b/B.kt', 3, 'detekt.style.MagicNumber', 'error'],
+      ['b/B.kt', 3, 'detekt.style.MagicNumber', 'warning'], ['c/My File.kt', 3, 'detekt.style.MagicNumber', 'error'], ['', 0, 'detekt', 'error'],
+    ]);
+  });
+});
+
+test('runLinters: {files-joined}, {files-comma} and {report}, exclude, and the real error after JVM warnings', () => {
+  withTmp((dir) => {
+    // writes a SARIF report to the path after --report sarif:, one result per file of its joined --input
+    const script = 'const a=process.argv.slice(1); const files=a[a.indexOf("--input")+1].split(a.includes("--comma")?",":require("path").delimiter);'
+      + 'const out=a[a.indexOf("--report")+1].replace("sarif:","");'
+      + 'require("fs").writeFileSync(out, JSON.stringify({runs:[{results:files.map((f)=>({ruleId:"r",message:{text:f},locations:[{physicalLocation:{artifactLocation:{uri:f},region:{startLine:1}}}]}))}]}));';
+    const l = (input, extra = []) => ({ name: 'detekt', format: 'sarif', command: [process.execPath, '-e', script, '--', ...extra, '--input', input, '--report', 'sarif:{report}'], extensions: ['.kt'], tier: 'full', exclude: ['mod/**'] });
+    const files = ['a/A.kt', 'b/B.kt', 'mod/M.kt', 'x.ts'];
+    for (const [input, extra] of [['{files-joined}', []], ['{files-comma}', ['--comma']]]) {
+      const r = runLinters(dir, [l(input, extra)], files);
+      assert.deepEqual(r.notes, []);
+      assert.deepEqual(r.findings.map((f) => f.file), ['a/A.kt', 'b/B.kt']);
+    }
+    // no report written: the first line of stderr that is not a JVM warning
+    const fail = { name: 'detekt', format: 'sarif', command: [process.execPath, '-e', 'console.error("WARNING: Unsafe\\nWARNING: more\\nInvalid config: x"); process.exit(3)', '--', '--report', 'sarif:{report}', '{files}'], extensions: ['.kt'], tier: 'full' };
+    assert.deepEqual(runLinters(dir, [fail], ['a/A.kt']).notes, ['codemyrules: detekt failed: Invalid config: x']);
+    // the temporary report folders are gone
+    assert.equal(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('codemyrules-')).every((n) => !fs.existsSync(path.join(os.tmpdir(), n, 'report'))), true);
+  });
+});
