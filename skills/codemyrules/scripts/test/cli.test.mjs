@@ -109,7 +109,7 @@ test('status shows the package, the hooks, the config and recent failures', (t) 
   const r = cli(['status', dir]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, new RegExp(`codemyrules ${json('package.json').version.replace(/\./g, '\\.')}`));
-  assert.match(r.stdout, /hooks: 6 entries, all run .*cli\.mjs/);
+  assert.match(r.stdout, /hooks: 7 entries, all run .*cli\.mjs/);
   assert.match(r.stdout, /eslint \(full, \.ts, cwd \.\)/);
   assert.match(r.stdout, /\*\*\/eslint\.config\.\*/);
   assert.match(r.stdout, /no-raw-fetch: 2/);

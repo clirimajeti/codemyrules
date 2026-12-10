@@ -3,6 +3,7 @@
 // BeforeTool, AfterTool on run_shell_command: the before/after snapshot check.
 // AfterTool on write_file|replace: fast linters, findings added to the tool result as additionalContext.
 // AfterAgent: all linters on the turn's files; decision "deny" sends the agent back once.
+// SessionStart: the weekly summary line for the user.
 // stdout must hold one JSON object or nothing, so notes for the user go in systemMessage; every hook exits 0 (any other code than 0 or 1 denies).
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -10,6 +11,7 @@ import { checkEdit } from './core/checks.mjs';
 import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
+import { weeklyLine } from './measure.mjs';
 
 export const EDIT_TOOLS = ['write_file', 'replace'];
 export const SHELL_TOOL = 'run_shell_command';
@@ -35,6 +37,13 @@ export async function main(input) {
   const args = input.tool_input ?? {};
   const out = (o) => console.log(JSON.stringify(o));
   const say = (lines) => (lines.length ? { systemMessage: lines.join('\n') } : {});
+
+  // the weekly summary: systemMessage is shown to the user, not added to the agent's context
+  if (event === 'SessionStart') {
+    const line = weeklyLine(cwd);
+    if (line) out(say([line]));
+    return 0;
+  }
 
   if (event === 'AfterAgent') {
     const { action, findings, notes } = lintTurn(cwd, session, !!input.stop_hook_active);

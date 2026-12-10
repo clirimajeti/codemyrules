@@ -248,20 +248,37 @@ CI is the safety net for ignore comments and lint config changes in Codex.
 
 Verified end to end with Codex CLI 0.166.0 on macOS: the shell path and the `Stop` retry with a local model through Ollama, and the `apply_patch` path with a scripted model (Codex against a fake Responses endpoint); not on Windows.
 
+## Weekly summary
+
+`codemyrules report [<project-dir>] [--since 7d|30d|<YYYY-MM-DD>]` shows the last 7 days (or the window given) next to the window of the same length before it: findings, the top 5 rules, the turns sent back and how many the retry fixed, and the changes the guard stopped, by kind.
+With a baseline it adds the numbers since the baseline and the advice; "never fired" there looks at the last 30 days, or since the baseline when that is younger.
+`measure report` is the same command.
+
+At session start, at most once in 7 days and only after a week with something in the log, the loop shows the user one line, for example:
+
+```
+codemyrules this week: 14 findings (last week 22), 8 of 9 sent-back turns fixed, top rule no-new-options-api, 2 rules never fired since 2026-11-10. Details: codemyrules report
+```
+
+It goes to the user only, never into the agent's context: a `SessionStart` hook with a `systemMessage` in Claude Code and Gemini CLI, a notice at startup in pi (only with a UI).
+opencode and Copilot CLI have no way to show a hook message to the user alone, and Codex is not wired up for it yet, so they get no line; `codemyrules report` works there too.
+Any error means no line, and `"weeklySummary": false` in `loop.json` turns it off.
+
 ## Files
 
 Everything lives in the project, private to the user who installed it:
 
 | Path | What |
 |---|---|
-| `.claude/codemyrules/pkg/` | the pinned copy of the `codemyrules` npm package the hooks run (`codemyrules hook guard\|shell\|edited\|turn`): their shared code and `secret-patterns.json`, the credential files they never touch |
+| `.claude/codemyrules/pkg/` | the pinned copy of the `codemyrules` npm package the hooks run (`codemyrules hook guard\|shell\|edited\|turn\|start`): their shared code and `secret-patterns.json`, the credential files they never touch |
 | `.claude/codemyrules/pin.json` | the pinned version and the sha256 of the copy |
-| `.claude/codemyrules/loop.json` | the linters per tier and the protected paths |
-| `.claude/codemyrules/failures.log` | one JSON line per blocking finding: time, event (`edit` or `turn`), rule, file, line |
+| `.claude/codemyrules/loop.json` | the linters per tier, the protected paths, and `"weeklySummary": false` to turn the weekly line off |
+| `.claude/codemyrules/failures.log` | one JSON line per blocking finding: time, event (`edit` or `turn`), rule, file, line; and one per other event: `retry-pass` or `retry-fail` with the number of findings sent back, and `ask` with the kind of change the guard stopped (`suppression`, `settings`, `protected`, `shell`, `error`), never the message |
+| `.claude/codemyrules/weekly.json` | when the weekly summary line was last shown |
 | `.claude/codemyrules/baseline.json` | doc tokens, rules and open hits when the loop was installed |
 | `.claude/codemyrules/turn-*.txt`, `turn-*.base`, `turn-*.retry`, `hash-cache.json` | runtime state: the files edited this turn, the commit the turn started from, the mark that the turn was sent back, and the hashes the shell guard reuses; left-overs older than a day are deleted |
 | `.git/codemyrules/shell-*.json` | the snapshot around a shell command, outside the work tree; left-overs older than a day are deleted |
-| `.claude/settings.local.json` | the six hook entries |
+| `.claude/settings.local.json` | the seven hook entries |
 | `.pi/extensions/codemyrules.js` | with `--harness pi`: the pi extension, a one-line re-export of the pinned `pi.mjs` |
 | `.opencode/plugins/codemyrules.js` | with `--harness opencode`: the opencode plugin, a one-line re-export of the pinned `opencode.mjs` |
 | `.github/hooks/codemyrules.json` | with `--harness copilot`: the Copilot CLI hooks, each running the pinned `copilot.mjs` |
@@ -269,7 +286,7 @@ Everything lives in the project, private to the user who installed it:
 | `.codex/hooks.json` | with `--harness codex`: the Codex hooks, merged into the file, each running the pinned `codex.mjs` |
 
 `install.mjs` adds `.claude/codemyrules/` and `.claude/settings.local.json` to `.git/info/exclude`, so no tracked file changes.
-It merges its six entries into an existing `settings.local.json`, replacing any entries codemyrules wrote before and keeping everything else, so running it again is safe.
+It merges its seven entries into an existing `settings.local.json`, replacing any entries codemyrules wrote before and keeping everything else, so running it again is safe.
 Each entry runs `node "$CLAUDE_PROJECT_DIR/.claude/codemyrules/pkg/skills/codemyrules/scripts/cli.mjs" hook <name>`, so the project folder can move.
 Claude Code treats a hook that crashes as a non-blocking error and lets the tool call through.
 So the guard and shell guard entries end with `|| { echo '...' >&2; exit 2; }`: when the pinned copy is missing or broken, the edit or command is blocked and the agent is told to ask for a reinstall.

@@ -505,9 +505,9 @@ test('uninstall keeps a .claude folder that holds anything else', (t) => {
   assert.ok(fs.existsSync(path.join(dir, '.claude/CLAUDE.md')));
 });
 
-test('geminiHooks: three events, ms timeouts, fail-closed BeforeTool for each shell', () => {
+test('geminiHooks: four events, ms timeouts, fail-closed BeforeTool for each shell', () => {
   const h = geminiHooks("/p/it's here/cli.mjs", 'darwin');
-  assert.deepEqual(Object.keys(h), ['BeforeTool', 'AfterTool', 'AfterAgent']);
+  assert.deepEqual(Object.keys(h), ['BeforeTool', 'AfterTool', 'AfterAgent', 'SessionStart']);
   assert.equal(h.BeforeTool[0].matcher, 'write_file|replace|run_shell_command');
   assert.equal(h.AfterTool[0].matcher, 'write_file|replace|run_shell_command');
   assert.equal(h.AfterAgent[0].matcher, undefined);
@@ -525,13 +525,13 @@ test('--harness gemini merges into .gemini/settings.json; reinstall keeps it, st
   const { dir, cfg, git } = tempRepo(t);
   assert.equal(run(dir, cfg, '--harness', 'gemini', '--apply').status, 0);
   const s = JSON.parse(fs.readFileSync(path.join(dir, '.gemini/settings.json'), 'utf8'));
-  assert.deepEqual(Object.keys(s.hooks), ['BeforeTool', 'AfterTool', 'AfterAgent']);
+  assert.deepEqual(Object.keys(s.hooks), ['BeforeTool', 'AfterTool', 'AfterAgent', 'SessionStart']);
   for (const c of geminiCommands(dir)) assert.ok(c.startsWith(`node '${pinnedCli(dir)}' hook gemini`), c);
   assert.ok(fs.readFileSync(path.join(dir, '.git/info/exclude'), 'utf8').split('\n').includes('.gemini/settings.json'));
   assert.ok(!fs.existsSync(path.join(dir, '.claude/settings.local.json')));
   assert.equal(git('status', '--porcelain').stdout, '');
   assert.equal(spawnSync('node', [INSTALL, dir, '--cli', CLI], { encoding: 'utf8' }).stdout.trim(), 'nothing to change');
-  assert.match(spawnSync('node', [CLI, 'status', dir], { encoding: 'utf8' }).stdout, /^gemini: \.gemini\/settings\.json, 3 entries$/m);
+  assert.match(spawnSync('node', [CLI, 'status', dir], { encoding: 'utf8' }).stdout, /^gemini: \.gemini\/settings\.json, 4 entries$/m);
   assert.equal(spawnSync('node', [CLI, 'uninstall', dir, '--apply'], { encoding: 'utf8' }).status, 0);
   assert.ok(!fs.existsSync(path.join(dir, '.gemini')), 'uninstall leaves no .gemini folder that held only our file');
 });
@@ -545,7 +545,7 @@ test('gemini install keeps the user\'s settings', (t) => {
   const s = JSON.parse(fs.readFileSync(path.join(dir, '.gemini/settings.json'), 'utf8'));
   assert.deepEqual([s.model, s.mcpServers], [original.model, original.mcpServers]);
   assert.deepEqual(s.hooks.BeforeTool[0], original.hooks.BeforeTool[0]);
-  assert.equal(geminiCommands(dir).length, 4);
+  assert.equal(geminiCommands(dir).length, 5);
   assert.equal(spawnSync('node', [CLI, 'uninstall', dir, '--apply'], { encoding: 'utf8' }).status, 0);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.gemini/settings.json'), 'utf8')), original);
 });

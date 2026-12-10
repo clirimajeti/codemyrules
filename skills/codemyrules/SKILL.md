@@ -278,7 +278,7 @@ Keep it short, architecture, frontend and backend apart:
 - where each kept pointer went
 - the feedback loop: installed (the linters per tier and the protected paths) or not (the plan and how to install it later), and JVM architecture tests left to CI with their measured time
 - the baseline: always-loaded and on-demand doc tokens, rule count, open hits; the always-loaded number is the context every session pays for, so report it as tokens per session rather than as a one-off saving
-- on a re-run, the output of `measure.mjs report`: always-loaded and on-demand doc tokens then and now, per rule its open hits at baseline and the failures logged since, the architecture rules and baselined violations then and now, and its advice lines
+- on a re-run, the output of `codemyrules report --since 30d` (the window: findings, top rules, fix rate, guard stops; then since the baseline): always-loaded and on-demand doc tokens then and now, per rule its open hits at baseline and the failures logged since, the architecture rules and baselined violations then and now, and its advice lines
 
 Pass the report's advice on as proposals, each with its numbers: a rule that keeps failing needs an up-front pointer, a rule caught mostly at the end of the turn belongs in the fast tier, and a doc line for a rule that never failed can likely go.
 Present the benefit honestly: the doc tokens removed matter only for always-loaded lines; the larger effect is fewer fix rounds, which shows up in the failure log and in review, not in the character count.

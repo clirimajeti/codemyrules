@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { decide } from '../guard.mjs';
-import { contentReason, suppressionLines } from '../core/checks.mjs';
+import { askKind, contentReason, suppressionLines } from '../core/checks.mjs';
 
 const GUARD = path.join(import.meta.dirname, '..', 'guard.mjs');
 
@@ -263,4 +263,15 @@ test('a changed file without a suppression is judged without reading its old con
   assert.equal(contentReason('src/a.ts', () => '// eslint-disable\nx();\n', () => '// eslint-disable\nx();\ny();\n'), null);
   // a build file's lint settings are still compared
   assert.match(contentReason('pyproject.toml', () => '[tool.ruff]\nignore = []\n', () => '[tool.ruff]\nignore = ["E501"]\n'), /changes lint settings/);
+});
+
+test('each ask is logged with its kind, never the message', () => {
+  const dir = project();
+  fs.writeFileSync(path.join(dir, 'a.ts'), 'x\n');
+  decide(edit(dir, 'a.ts', 'x', '// eslint-disable-next-line\nx'), dir);
+  decide({ tool_name: 'Write', tool_input: { file_path: path.join(dir, 'eslint.config.js'), content: '' } }, dir);
+  decide(edit(dir, 'a.ts', 'x', 'y'), dir); // clean: no row
+  const rows = fs.readFileSync(path.join(dir, '.claude/codemyrules/failures.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map(({ event, reason }) => [event, reason]), [['ask', 'suppression'], ['ask', 'protected']]);
+  assert.deepEqual(['changes lint settings in x', 'x is part of the codemyrules setup.', 'loop.json could not be read'].map(askKind), ['settings', 'protected', 'error']);
 });

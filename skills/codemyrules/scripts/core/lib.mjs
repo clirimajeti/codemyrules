@@ -293,13 +293,17 @@ export function formatFindings(findings, limit = 20) {
 }
 
 export function logFindings(cwd, findings, event) {
-  if (!findings.length) return;
+  logRows(cwd, findings.map((f) => ({ event, ruleId: f.ruleId, file: f.file, line: f.line })));
+}
+
+// one row per object, all with the same timestamp; never throws (the log is for the report, not the loop)
+export function logRows(cwd, rows) {
+  if (!rows.length) return;
   try {
     const dir = path.join(cwd, CONFIG_DIR);
     fs.mkdirSync(dir, { recursive: true });
     const ts = new Date().toISOString();
-    const rows = findings.map((f) => JSON.stringify({ ts, event, ruleId: f.ruleId, file: f.file, line: f.line }));
-    fs.appendFileSync(path.join(dir, LOG_FILE), rows.join('\n') + '\n');
+    fs.appendFileSync(path.join(dir, LOG_FILE), rows.map((r) => JSON.stringify({ ts, ...r })).join('\n') + '\n');
   } catch (e) {
     console.log(`codemyrules: could not write ${LOG_FILE} (${e.message.split('\n')[0]})`);
   }
@@ -325,6 +329,7 @@ export function readLoopConfig(cwd) {
     linters: list(raw?.linters).filter((l) => Array.isArray(l?.command) && Array.isArray(l.extensions) && (l.cwd === undefined || typeof l.cwd === 'string')
       && (l.exclude === undefined || (Array.isArray(l.exclude) && l.exclude.every((p) => typeof p === 'string')))),
     protect: list(raw?.protect).filter((p) => typeof p === 'string'),
+    weeklySummary: raw?.weeklySummary !== false,
   };
 }
 

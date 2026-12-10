@@ -54,6 +54,7 @@ export const hookEntries = (cli) => ({
   PostToolUse: [entry('Edit|Write|MultiEdit', cli, 'edited', 30), entry('Bash|NotebookEdit', cli, 'shell', 30)],
   PostToolUseFailure: [entry('Bash|NotebookEdit', cli, 'shell', 30)],
   Stop: [entry(undefined, cli, 'turn', 120)],
+  SessionStart: [entry('startup', cli, 'start', 10)],
 });
 
 // Gemini CLI runs hook commands in bash, and in PowerShell on Windows: a single-quoted argument for that shell.
@@ -65,7 +66,7 @@ export function geminiHooks(cli, platform = process.platform) {
   const failClosed = platform === 'win32' ? `; if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine(${quoteArg(UNRUNNABLE, platform)}); exit 2 }` : FAIL_CLOSED;
   const hook = (matcher, timeout, suffix = '') => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command: command + suffix, timeout }] }];
   const tools = 'write_file|replace|run_shell_command';
-  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, 120000) };
+  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, 120000), SessionStart: hook('startup', 10000) };
 }
 
 // Codex hooks: the lint loop only, no guard (a Codex PreToolUse hook cannot ask the user).
@@ -80,7 +81,7 @@ export function codexHooks(projectDir) {
 
 // a hook command codemyrules wrote: a copied script (before the npm package) or the CLI, wherever it was installed
 const ours = (command) => typeof command === 'string'
-  && (command.includes(`/${CONFIG_DIR}/`) || /cli\.mjs(?:" hook (?:guard|shell|edited|turn)|' hook gemini|" hook codex "[^"]*")(?: \|\||;|$)/.test(command));
+  && (command.includes(`/${CONFIG_DIR}/`) || /cli\.mjs(?:" hook (?:guard|shell|edited|turn|start)|' hook gemini|" hook codex "[^"]*")(?: \|\||;|$)/.test(command));
 // the CLI a hook command runs, with the project folder put in for $CLAUDE_PROJECT_DIR; a single-quoted path is unquoted
 const hookTarget = (command, projectDir) => {
   const m = /^node (?:"(.+?)"|'((?:[^']|'\\''|'')*)') hook \w+/.exec(command);
@@ -295,7 +296,8 @@ const packageRunner = ([cmd, sub]) =>
 export function validateLoopConfig(cfg, projectDir, { platform = process.platform, env = process.env } = {}) {
   const errs = [];
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters" and "protect"'];
-  for (const k of Object.keys(cfg)) if (k !== 'linters' && k !== 'protect') errs.push(`unknown key "${k}" (expected "linters" and "protect")`);
+  for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect" and "weeklySummary")`);
+  if (cfg.weeklySummary !== undefined && typeof cfg.weeklySummary !== 'boolean') errs.push('weeklySummary must be true or false');
   if (cfg.protect !== undefined && !isStrList(cfg.protect)) errs.push('protect must be a list of path patterns (strings)');
   if (cfg.linters !== undefined && !Array.isArray(cfg.linters)) return [...errs, 'linters must be a list'];
   (cfg.linters ?? []).forEach((l, i) => {
@@ -548,7 +550,7 @@ export function status(args) {
   for (const line of (fs.existsSync(path.join(dest, 'failures.log')) ? fs.readFileSync(path.join(dest, 'failures.log'), 'utf8') : '').split('\n')) {
     let row;
     try { row = JSON.parse(line); } catch { continue; }
-    if (Date.parse(row.ts) >= since) byRule[row.ruleId] = (byRule[row.ruleId] ?? 0) + 1;
+    if (row?.ruleId && Date.parse(row.ts) >= since) byRule[row.ruleId] = (byRule[row.ruleId] ?? 0) + 1;
   }
   const rules = Object.entries(byRule).sort((a, b) => b[1] - a[1]);
   console.log(`failures in the last 7 days: ${rules.length ? '' : 'none'}`);

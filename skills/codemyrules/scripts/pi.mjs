@@ -2,12 +2,14 @@
 // Before an edit or write: the guard, asking the user through ctx.ui.confirm (no UI to ask: the edit is refused).
 // Around bash: the before/after snapshot check. After an edit or write: fast linters, findings added to the tool result.
 // Before the agent settles: all linters on the turn's files, one more turn with the findings.
+// At startup: the weekly summary line, as a notice.
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkEdit } from './core/checks.mjs';
 import { CONFIG_DIR, formatFindings } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
+import { weeklyLine } from './measure.mjs';
 
 // pi's edit and write input as the harness-neutral edit checkEdit takes, or null for other tools
 export function toEdit(toolName, input = {}) {
@@ -73,6 +75,13 @@ export default function codemyrules(pi) {
     say(ctx, info);
     if (!findings.length) return void say(ctx, notes);
     return { content: [...(event.content ?? []), text([...notes, formatFindings(findings)].join('\n'))] };
+  });
+
+  // the weekly summary, only where pi can show it: a notice goes to the user, not to the agent
+  pi.on('session_start', async (event, ctx) => {
+    if (event.reason !== 'startup' || !ctx.hasUI || !installed(ctx)) return;
+    const line = weeklyLine(root(ctx));
+    if (line) say(ctx, [line]);
   });
 
   // as Claude Code's stop_hook_active: the settle right after the one that sent the agent back is let through

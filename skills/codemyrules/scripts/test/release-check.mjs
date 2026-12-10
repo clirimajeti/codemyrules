@@ -66,7 +66,7 @@ const checks = [
     return ourHooks() === 6 && read('.claude/codemyrules/loop.json').includes('docs/**')
       && session.includes('the codemyrules installer changed') && !session.includes('the agent was told to undo');
   }],
-  ['status sees the install', () => run('codemyrules', ['status', '.'], { cwd: repo }).includes('hooks: 6 entries, all run')],
+  ['status sees the install', () => run('codemyrules', ['status', '.'], { cwd: repo }).includes('hooks: 7 entries, all run')],
 ];
 
 console.log(`codemyrules ${version} from ${tgz}, in ${work}`);
