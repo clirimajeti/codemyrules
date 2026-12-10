@@ -5,11 +5,11 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
-import { CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
 const COPIED = ['lib.mjs', 'secret-patterns.json', 'guard.mjs', 'shell-guard.mjs', 'lint-edited.mjs', 'lint-turn.mjs', 'core'];
-const EXCLUDES = { claude: [`${CONFIG_DIR}/`, SETTINGS_FILE], pi: [`${CONFIG_DIR}/`, PI_EXTENSION], opencode: [`${CONFIG_DIR}/`, OPENCODE_PLUGIN], copilot: [`${CONFIG_DIR}/`, COPILOT_HOOKS], gemini: [`${CONFIG_DIR}/`, GEMINI_SETTINGS] };
+const EXCLUDES = { claude: [`${CONFIG_DIR}/`, SETTINGS_FILE], pi: [`${CONFIG_DIR}/`, PI_EXTENSION], opencode: [`${CONFIG_DIR}/`, OPENCODE_PLUGIN], copilot: [`${CONFIG_DIR}/`, COPILOT_HOOKS], gemini: [`${CONFIG_DIR}/`, GEMINI_SETTINGS], codex: [`${CONFIG_DIR}/`, CODEX_HOOKS] };
 export const HARNESSES = Object.keys(EXCLUDES);
 // where the CLI sits inside the npm package
 const SCRIPTS = 'skills/codemyrules/scripts';
@@ -68,9 +68,18 @@ export function geminiHooks(cli, platform = process.platform) {
   return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, 120000) };
 }
 
+// Codex hooks: the lint loop only, no guard (a Codex PreToolUse hook cannot ask the user).
+// Codex has no project folder variable and runs hooks in the session's folder, so the command names the pinned CLI and the project by absolute path.
+// Timeouts in seconds; additionalContextLimit 0: the adapter already keeps findings short, and Codex would cut them at 2500 characters.
+export function codexHooks(projectDir) {
+  const command = `node "${pinnedCli(projectDir)}" hook codex "${projectDir}"`;
+  const hook = (matcher, timeout) => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout, additionalContextLimit: 0 }] }];
+  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30), Stop: hook(undefined, 120) };
+}
+
 // a hook command codemyrules wrote: a copied script (before the npm package) or the CLI, wherever it was installed
 const ours = (command) => typeof command === 'string'
-  && (command.includes(`/${CONFIG_DIR}/`) || /cli\.mjs(?:" hook (?:guard|shell|edited|turn)|' hook gemini)(?: \|\||;|$)/.test(command));
+  && (command.includes(`/${CONFIG_DIR}/`) || /cli\.mjs(?:" hook (?:guard|shell|edited|turn)|' hook gemini|" hook codex "[^"]*")(?: \|\||;|$)/.test(command));
 // the CLI a hook command runs, with the project folder put in for $CLAUDE_PROJECT_DIR; a single-quoted path is unquoted
 const hookTarget = (command, projectDir) => {
   const m = /^node (?:"(.+?)"|'((?:[^']|'\\''|'')*)') hook \w+/.exec(command);
@@ -128,40 +137,46 @@ export function extensionFile(harness) {
 }
 const hasExtension = (projectDir, harness) => readIf(path.join(projectDir, EXTENSIONS[harness].file))?.includes('codemyrules') ?? false;
 // the adapter the hooks of each harness run from the pinned copy; Claude Code's are in cli.mjs itself
-const ADAPTERS = { ...Object.fromEntries(Object.entries(EXTENSIONS).map(([h, x]) => [h, x.adapter])), gemini: 'gemini.mjs' };
+const ADAPTERS = { ...Object.fromEntries(Object.entries(EXTENSIONS).map(([h, x]) => [h, x.adapter])), gemini: 'gemini.mjs', codex: 'codex.mjs' };
+// harnesses whose hooks go into a JSON file of the harness that may hold other settings: merged in, and taken out on uninstall
+const MERGED = {
+  gemini: { file: GEMINI_SETTINGS, name: 'Gemini CLI', hooks: (projectDir) => geminiHooks(pinnedCli(projectDir)) },
+  codex: { file: CODEX_HOOKS, name: 'Codex', hooks: codexHooks },
+};
 
-// Gemini reads hooks only from the project's .gemini/settings.json, which a team may share, so the installer refuses what it cannot rewrite safely
-export function geminiSettingsProblem(projectDir) {
-  if (spawnSync('git', ['ls-files', '--error-unmatch', GEMINI_SETTINGS], { cwd: projectDir }).status === 0) {
-    return `${GEMINI_SETTINGS} is tracked by git: codemyrules' hooks would show up in every diff, and once committed they would block the edits of everyone without codemyrules. Untrack it (git rm --cached ${GEMINI_SETTINGS}) to use the loop in Gemini CLI.`;
+// Gemini and Codex read project hooks from a file a team may share, so the installer refuses what it cannot rewrite safely
+export function settingsProblem(projectDir, harness) {
+  const { file, name } = MERGED[harness];
+  if (spawnSync('git', ['ls-files', '--error-unmatch', file], { cwd: projectDir }).status === 0) {
+    return `${file} is tracked by git: codemyrules' hooks would show up in every diff, and once committed they would run for everyone without codemyrules. Untrack it (git rm --cached ${file}) to use the loop in ${name}.`;
   }
-  const text = readIf(path.join(projectDir, GEMINI_SETTINGS));
+  const text = readIf(path.join(projectDir, file));
   if (text === null) return null;
   let settings;
   try { settings = JSON.parse(text); } catch (e) {
     // comments outside strings; JSON that parses without them had comments, which JSON.stringify drops
     try { JSON.parse(text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, '$1')); } catch {
-      return `${GEMINI_SETTINGS} is not valid JSON (${e.message.split('\n')[0]}). Fix it to use the loop in Gemini CLI.`;
+      return `${file} is not valid JSON (${e.message.split('\n')[0]}). Fix it to use the loop in ${name}.`;
     }
-    return `${GEMINI_SETTINGS} has comments, which rewriting it would lose. Remove them to use the loop in Gemini CLI.`;
+    return `${file} has comments, which rewriting it would lose. Remove them to use the loop in ${name}.`;
   }
-  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) return `${GEMINI_SETTINGS} is not a JSON object. Fix it to use the loop in Gemini CLI.`;
+  if (settings === null || typeof settings !== 'object' || Array.isArray(settings)) return `${file} is not a JSON object. Fix it to use the loop in ${name}.`;
   return null;
 }
-// Gemini settings that hold codemyrules' hooks but no longer parse (comments added by hand, say): nothing can take the hooks out
-const unparsedGemini = (projectDir) => {
-  const text = readIf(path.join(projectDir, GEMINI_SETTINGS));
-  return text !== null && readJson(path.join(projectDir, GEMINI_SETTINGS)) === null && text.includes('hook gemini');
+// a merged settings file that holds codemyrules' hooks but no longer parses (comments added by hand, say): nothing can take the hooks out
+const unparsed = (projectDir, harness) => {
+  const text = readIf(path.join(projectDir, MERGED[harness].file));
+  return text !== null && readJson(path.join(projectDir, MERGED[harness].file)) === null && text.includes(`hook ${harness}`);
 };
 
 // the harnesses a project has the loop for: codemyrules' hooks in the Claude Code settings, or its own harness file
 export function installedHarnesses(projectDir) {
   const has = (file) => ourCommands(readJson(path.join(projectDir, file))).length > 0;
-  return [...(has(SETTINGS_FILE) ? ['claude'] : []), ...Object.keys(EXTENSIONS).filter((h) => hasExtension(projectDir, h)), ...(has(GEMINI_SETTINGS) ? ['gemini'] : [])];
+  return [...(has(SETTINGS_FILE) ? ['claude'] : []), ...Object.keys(EXTENSIONS).filter((h) => hasExtension(projectDir, h)), ...Object.keys(MERGED).filter((h) => has(MERGED[h].file))];
 }
 
 // the harnesses a project shows signs of using, from their project folders and config files
-const MARKERS = { claude: ['.claude'], pi: ['.pi'], opencode: ['.opencode', 'opencode.json', 'opencode.jsonc'], copilot: ['.github/hooks', '.github/copilot-instructions.md'], gemini: ['.gemini', 'GEMINI.md'] };
+const MARKERS = { claude: ['.claude'], pi: ['.pi'], opencode: ['.opencode', 'opencode.json', 'opencode.jsonc'], copilot: ['.github/hooks', '.github/copilot-instructions.md'], gemini: ['.gemini', 'GEMINI.md'], codex: ['.codex'] };
 // a folder that counts only when it holds something besides these: codemyrules' own folder in .claude, which it keeps for every
 // harness, and the files of Gemini Code Assist on GitHub in .gemini
 const NOT_MARKERS = { [path.dirname(CONFIG_DIR)]: [path.basename(CONFIG_DIR)], '.gemini': ['config.yaml', 'styleguide.md'] };
@@ -227,9 +242,10 @@ export function plan(projectDir, loopConfig, cli, harnesses = ['claude']) {
     const settings = mergeSettings(JSON.parse(readIf(sp) ?? '{}'), hookEntries(PINNED_CLI_IN_HOOKS));
     add(sp, JSON.stringify(settings, null, 2) + '\n');
   }
-  if (harnesses.includes('gemini')) {
-    const gp = path.join(projectDir, GEMINI_SETTINGS);
-    add(gp, JSON.stringify(mergeSettings(JSON.parse(readIf(gp) ?? '{}'), geminiHooks(pinnedCli(projectDir))), null, 2) + '\n');
+  for (const [h, m] of Object.entries(MERGED)) {
+    if (!harnesses.includes(h)) continue;
+    const p = path.join(projectDir, m.file);
+    add(p, JSON.stringify(mergeSettings(JSON.parse(readIf(p) ?? '{}'), m.hooks(projectDir)), null, 2) + '\n');
   }
   for (const [h, x] of Object.entries(EXTENSIONS)) if (harnesses.includes(h)) add(path.join(projectDir, x.file), x.content?.(projectDir) ?? extensionFile(h));
 
@@ -259,13 +275,23 @@ export function findExecutable(cmd, projectDir, env = process.env) {
   return (env.PATH ?? '').split(path.delimiter).some((d) => d && exts.some((e) => fs.existsSync(path.join(d, cmd + e))));
 }
 
+// Node starts a linter without a shell, and Windows then runs only .exe and .com files (Node refuses .cmd and .bat since 20.12.2):
+// an npm shim in node_modules/.bin (eslint.cmd, an extensionless sh script) would fail every run, so the loop would block nothing.
+export function runsOnWindows(cmd, projectDir, env = process.env) {
+  const ext = path.win32.extname(cmd).toLowerCase();
+  if (ext) return ext === '.exe' || ext === '.com';
+  const names = [`${cmd}.com`, `${cmd}.exe`];
+  if (/[\\/]/.test(cmd)) return names.some((n) => fs.existsSync(path.resolve(projectDir, n)));
+  return (env.PATH ?? env.Path ?? '').split(';').some((d) => d && names.some((n) => fs.existsSync(path.join(d, n))));
+}
+
 // Package runners that look a package up (and may download it) on every call.
 const packageRunner = ([cmd, sub]) =>
   cmd === 'npx' || cmd === 'bunx' ? cmd
     : (cmd === 'npm' && sub === 'exec') || ((cmd === 'pnpm' || cmd === 'yarn') && sub === 'dlx') ? `${cmd} ${sub}` : null;
 
 // The hooks silently skip malformed entries, so a broken config must be refused here, before anything is installed.
-export function validateLoopConfig(cfg, projectDir) {
+export function validateLoopConfig(cfg, projectDir, { platform = process.platform, env = process.env } = {}) {
   const errs = [];
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters" and "protect"'];
   for (const k of Object.keys(cfg)) if (k !== 'linters' && k !== 'protect') errs.push(`unknown key "${k}" (expected "linters" and "protect")`);
@@ -297,8 +323,10 @@ export function validateLoopConfig(cfg, projectDir) {
     errs.push(...arch.validate(l, at));
     if (!isStrList(l.extensions) || !l.extensions.length || !l.extensions.every((e) => e.startsWith('.'))) errs.push(`${at}.extensions must be a list like [".ts", ".vue"]`);
     if (!TIERS.includes(l.tier)) errs.push(`${at}.tier is "${l.tier}", expected fast or full`);
-    if (isStrList(l.command) && l.command.length && !findExecutable(l.command[0], base)) {
+    if (isStrList(l.command) && l.command.length && !findExecutable(l.command[0], base, env)) {
       errs.push(`${at}: "${l.command[0]}" is not installed (not on PATH, or no such file in the project); every run would fail, so this linter would never block anything. Install it, or use a command that is available`);
+    } else if (platform === 'win32' && isStrList(l.command) && l.command.length && !runsOnWindows(l.command[0], base, env)) {
+      errs.push(`${at}: on Windows "${l.command[0]}" is a script shim (.cmd, .bat or a shell script), which cannot start without a shell; every run would fail. Run the tool's JavaScript entry through node, such as ["node", "node_modules/eslint/bin/eslint.js", ...], or a native .exe`);
     }
     const runner = isStrList(l.command) && packageRunner(l.command);
     if (runner && l.tier === 'fast') {
@@ -387,7 +415,7 @@ export function main(argv) {
     console.error(`codemyrules: the package the hooks would run (codemyrules ${version}, ${packageRoot(cli)}) has no ${lacking.join(' or ')} support; nothing written. Update it: npm install -g codemyrules@latest`);
     return 1;
   }
-  const problem = harnesses.includes('gemini') && geminiSettingsProblem(projectDir);
+  const problem = harnesses.filter((h) => MERGED[h]).map((h) => settingsProblem(projectDir, h)).find(Boolean);
   if (problem) {
     console.error(`codemyrules: ${problem} Nothing written.`);
     return 1;
@@ -425,9 +453,9 @@ const projectArg = (args) => { const d = args.find((a) => !a.startsWith('--')); 
 export function uninstall(args) {
   const projectDir = projectArg(args);
   if (!projectDir) { console.error('usage: codemyrules uninstall <project-dir> [--apply]'); return 2; }
-  // removing the pinned copy while those hooks stay would block every Gemini edit and shell call
-  if (unparsedGemini(projectDir)) {
-    console.error(`codemyrules: ${GEMINI_SETTINGS} holds codemyrules hooks but is not valid JSON (comments, say), so they cannot be taken out. Remove the "hook gemini" entries from ${path.join(projectDir, GEMINI_SETTINGS)} by hand, or make it plain JSON again, then re-run. Nothing written.`);
+  // removing the pinned copy while those hooks stay would fail every hook call (and block every Gemini edit and shell call)
+  for (const h of Object.keys(MERGED).filter((x) => unparsed(projectDir, x))) {
+    console.error(`codemyrules: ${MERGED[h].file} holds codemyrules hooks but is not valid JSON (comments, say), so they cannot be taken out. Remove the "hook ${h}" entries from ${path.join(projectDir, MERGED[h].file)} by hand, or make it plain JSON again, then re-run. Nothing written.`);
     return 1;
   }
   const items = [];
@@ -445,20 +473,21 @@ export function uninstall(args) {
     if (count(out) !== count(settings)) items.push({ path: sp, action: 'update', preview: `removes ${count(settings) - count(out)} codemyrules hook entries, keeps the rest`, content });
   }
   for (const [h, x] of Object.entries(EXTENSIONS)) if (hasExtension(projectDir, h)) items.push({ path: path.join(projectDir, x.file), action: 'delete', preview: x.what, content: null });
-  // Gemini's settings: our entries go, and so do the event lists they leave empty; a file that held only them is deleted
-  const gp = path.join(projectDir, GEMINI_SETTINGS);
-  const gemini = readJson(gp);
-  const n = ourCommands(gemini).length;
-  if (n) {
-    const out = mergeSettings(gemini, {});
+  // Gemini's and Codex's files: our entries go, and so do the event lists they leave empty; a file that held only them is deleted
+  for (const m of Object.values(MERGED)) {
+    const p = path.join(projectDir, m.file);
+    const json = readJson(p);
+    const n = ourCommands(json).length;
+    if (!n) continue;
+    const out = mergeSettings(json, {});
     for (const [event, list] of Object.entries(out.hooks)) if (Array.isArray(list) && !list.length) delete out.hooks[event];
-    if (Object.keys(out).length === 1 && !Object.keys(out.hooks).length) items.push({ path: gp, action: 'delete', preview: `the Gemini CLI settings, which held only ${n} codemyrules hook entries`, content: null });
-    else items.push({ path: gp, action: 'update', preview: `removes ${n} codemyrules hook entries, keeps the rest`, content: JSON.stringify(out, null, 2) + '\n' });
+    if (Object.keys(out).length === 1 && !Object.keys(out.hooks).length) items.push({ path: p, action: 'delete', preview: `the ${m.name} hooks file, which held only ${n} codemyrules hook entries`, content: null });
+    else items.push({ path: p, action: 'update', preview: `removes ${n} codemyrules hook entries, keeps the rest`, content: JSON.stringify(out, null, 2) + '\n' });
   }
   const apply = args.includes('--apply');
   const code = carryOut(items, apply);
   // a .claude, .github/hooks or .gemini folder that held nothing but the setup goes too; rmdir leaves a folder with anything else in it alone
-  if (apply) for (const d of [path.dirname(dest), path.join(projectDir, path.dirname(COPILOT_HOOKS)), path.dirname(gp)]) try { fs.rmdirSync(d); } catch { /* not empty, or not there */ }
+  if (apply) for (const d of [path.dirname(dest), path.join(projectDir, path.dirname(COPILOT_HOOKS)), ...Object.values(MERGED).map((m) => path.join(projectDir, path.dirname(m.file)))]) try { fs.rmdirSync(d); } catch { /* not empty, or not there */ }
   return code;
 }
 
@@ -470,10 +499,10 @@ export function status(args) {
   console.log(`codemyrules ${version}`);
   const dest = path.join(projectDir, CONFIG_DIR);
   const commands = ourCommands(readJson(path.join(projectDir, SETTINGS_FILE)));
-  const gemini = ourCommands(readJson(path.join(projectDir, GEMINI_SETTINGS)));
+  const merged = Object.fromEntries(Object.entries(MERGED).map(([h, m]) => [h, ourCommands(readJson(path.join(projectDir, m.file)))]));
   const extensions = Object.keys(EXTENSIONS).filter((h) => hasExtension(projectDir, h));
-  const geminiUnparsed = unparsedGemini(projectDir);
-  if (!commands.length && !gemini.length && !geminiUnparsed && !extensions.length && !fs.existsSync(path.join(dest, 'loop.json'))) {
+  const broken = Object.keys(MERGED).filter((h) => unparsed(projectDir, h));
+  if (!commands.length && !Object.values(merged).some((c) => c.length) && !broken.length && !extensions.length && !fs.existsSync(path.join(dest, 'loop.json'))) {
     console.log(`not installed in ${projectDir}`);
     return 0;
   }
@@ -490,13 +519,14 @@ export function status(args) {
     const { file, adapter } = EXTENSIONS[h];
     console.log(`${h}: ${file}${fs.existsSync(path.join(dest, PIN_DIR, SCRIPTS, adapter)) ? '' : `, but the pinned copy has no ${h} adapter; reinstall`}`);
   }
-  if (gemini.length) {
+  for (const [h, cmds] of Object.entries(merged)) {
+    if (!cmds.length) continue;
     // the commands name the pinned CLI by its absolute path, so a moved project runs a missing one
-    const gone = [...new Set(gemini.map((c) => hookTarget(c, projectDir)))].filter((t) => !t || !fs.existsSync(t)).map((t) => t || 'an unreadable command');
-    const adapter = fs.existsSync(path.join(dest, PIN_DIR, SCRIPTS, ADAPTERS.gemini));
-    console.log(`gemini: ${GEMINI_SETTINGS}, ${gemini.length} entries${gone.length ? `, but they run ${gone.join(', ')}, which is missing; reinstall` : adapter ? '' : ', but the pinned copy has no gemini adapter; reinstall'}`);
+    const gone = [...new Set(cmds.map((c) => hookTarget(c, projectDir)))].filter((t) => !t || !fs.existsSync(t)).map((t) => t || 'an unreadable command');
+    const adapter = fs.existsSync(path.join(dest, PIN_DIR, SCRIPTS, ADAPTERS[h]));
+    console.log(`${h}: ${MERGED[h].file}, ${cmds.length} entries${gone.length ? `, but they run ${gone.join(', ')}, which is missing; reinstall` : adapter ? '' : `, but the pinned copy has no ${h} adapter; reinstall`}`);
   }
-  if (geminiUnparsed) console.log(`gemini: ${GEMINI_SETTINGS} has codemyrules hooks, but it cannot be parsed (comments, say); make it plain JSON again so reinstall and uninstall can rewrite it`);
+  for (const h of broken) console.log(`${h}: ${MERGED[h].file} has codemyrules hooks, but it cannot be parsed (comments, say); make it plain JSON again so reinstall and uninstall can rewrite it`);
   const pinned = path.resolve(pinnedCli(projectDir));
   if (targets.some((t) => path.resolve(t) !== pinned)) console.log(`  not pinned: every npm update of what they run reaches this project. Reinstall to pin a copy: codemyrules install ${projectDir} --apply`);
   const pin = readJson(path.join(dest, PIN_FILE));

@@ -232,6 +232,20 @@ A hook that runs past its timeout is killed and counts as a non-blocking error w
 Edits through other tools are not checked.
 Verified end to end with Gemini CLI 0.70.0 on macOS: the guard prompt (also in YOLO), the headless refusal, the shell guard, both lint tiers and the fail-closed suffix; not on Windows.
 
+## Codex
+
+`codemyrules install <project-dir> --harness codex` merges the hooks into `.codex/hooks.json`; harnesses combine as with pi (`--harness claude,codex`).
+The file is git-excluded.
+Each hook runs `codemyrules hook codex <project-dir>` from the pinned copy, by absolute path: Codex has no project folder variable and runs hooks in the folder the session started in, so a project that moves needs a reinstall.
+Codex gets the lint loop only, no guard: a Codex `PreToolUse` hook can allow or deny a call but not ask the user, and codemyrules never denies without asking (see the decision on harnesses without ask).
+- `PostToolUse` on `apply_patch`: the fast tier on every file the patch added, updated or moved; findings go back as `additionalContext`, with `additionalContextLimit: 0` so Codex does not cut them at 2500 characters.
+- `PreToolUse` and `PostToolUse` on `Bash`: the before/after snapshot, so files a command changed get the fast tier too; the guard's reasons are not reported.
+- `Stop`: the full tier; findings go back once with `decision: "block"`, which Codex turns into one more prompt, and after that one retry the user sees what is still failing as a `systemMessage`.
+
+Codex runs project hooks only in a trusted project, and only hooks the user reviewed and trusted (`/hooks`); a changed hook needs trust again.
+The installer refuses a `.codex/hooks.json` that git tracks, has comments, is not valid JSON or is not a JSON object, as for Gemini.
+CI is the safety net for ignore comments and lint config changes in Codex.
+
 ## Files
 
 Everything lives in the project, private to the user who installed it:
@@ -250,6 +264,7 @@ Everything lives in the project, private to the user who installed it:
 | `.opencode/plugins/codemyrules.js` | with `--harness opencode`: the opencode plugin, a one-line re-export of the pinned `opencode.mjs` |
 | `.github/hooks/codemyrules.json` | with `--harness copilot`: the Copilot CLI hooks, each running the pinned `copilot.mjs` |
 | `.gemini/settings.json` | with `--harness gemini`: the Gemini CLI hooks, merged into the file, each running the pinned `gemini.mjs` |
+| `.codex/hooks.json` | with `--harness codex`: the Codex hooks, merged into the file, each running the pinned `codex.mjs` |
 
 `install.mjs` adds `.claude/codemyrules/` and `.claude/settings.local.json` to `.git/info/exclude`, so no tracked file changes.
 It merges its six entries into an existing `settings.local.json`, replacing any entries codemyrules wrote before and keeping everything else, so running it again is safe.
