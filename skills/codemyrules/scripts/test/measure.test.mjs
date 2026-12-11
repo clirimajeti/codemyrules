@@ -333,7 +333,7 @@ test('weeklyLine: once in 7 days, only after a week with rows, off with weeklySu
       { ts: ago(1), event: 'ask', reason: 'protected' },
     ]);
     fs.writeFileSync(path.join(dir, '.claude/codemyrules/baseline.json'), JSON.stringify({ date: ago(40), rules: { 'gen-a': 0, 'gen-b': 0, 'gen-c': 0 } }));
-    assert.equal(weeklyLine(dir, now), 'codemyrules this week: 2 findings (last week 1), 1 of 1 sent-back turns fixed, top rule gen-b, guard stepped in 1 times, 1 rules never fired since '
+    assert.equal(weeklyLine(dir, now), 'codemyrules this week: 2 findings (last week 1), 1 of 1 sent-back turn fixed, top rule gen-b, guard stepped in once, 1 rule never fired since '
       + `${new Date(now - 30 * DAY).toISOString().slice(0, 10)}. Details: codemyrules report`);
     assert.equal(weeklyLine(dir, now + DAY), null); // shown a day ago
     assert.ok(weeklyLine(dir, now + 7 * DAY + 1000) === null); // a week later, but nothing logged in that week
@@ -353,7 +353,7 @@ test('the SessionStart hook prints the weekly line as a systemMessage, and nothi
     const run = () => spawnSync('node', [cli, 'hook', 'start'], { input: JSON.stringify({ cwd: dir, hook_event_name: 'SessionStart' }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
     const r = run();
     assert.equal(r.status, 0);
-    assert.match(JSON.parse(r.stdout).systemMessage, /^codemyrules this week: 1 findings \(last week 0\), top rule gen-a\. Details: codemyrules report$/);
+    assert.match(JSON.parse(r.stdout).systemMessage, /^codemyrules this week: 1 finding \(last week 0\), top rule gen-a\. Details: codemyrules report$/);
     assert.equal(run().stdout, '');
   });
 });

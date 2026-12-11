@@ -135,6 +135,7 @@ export function windowNumbers(rows, from, to) {
 }
 
 const topRules = (byRule, n) => Object.entries(byRule).sort((x, y) => y[1] - x[1] || x[0].localeCompare(y[0])).slice(0, n);
+const count = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const sum = (o) => Object.values(o).reduce((a, b) => a + b, 0);
 
 // "never fired" looks at the last 30 days, or since the baseline when it is younger
@@ -266,18 +267,18 @@ export function weeklyLine(cwd, now = Date.now()) {
     const cur = windowNumbers(rows, now - 7 * DAY, now + 1);
     if (!cur.rows) return null;
     const prev = windowNumbers(rows, now - 14 * DAY, now - 7 * DAY);
-    const parts = [`${cur.findings} findings (last week ${prev.findings})`];
-    if (cur.sentBack) parts.push(`${cur.fixed} of ${cur.sentBack} sent-back turns fixed`);
+    const parts = [`${count(cur.findings, 'finding')} (last week ${prev.findings})`];
+    if (cur.sentBack) parts.push(`${cur.fixed} of ${count(cur.sentBack, 'sent-back turn')} fixed`);
     const [top] = topRules(cur.byRule, 1);
     if (top) parts.push(`top rule ${top[0]}`);
     const asks = sum(cur.asks);
-    if (asks) parts.push(`guard stepped in ${asks} times`);
+    if (asks) parts.push(`guard stepped in ${asks === 1 ? 'once' : `${asks} times`}`);
     const b = readBaseline(cwd);
     if (b) {
       const q = quietWindow(b, now);
       const fired = windowNumbers(rows, q.from, now + 1).byRule;
       const quiet = Object.keys(b.rules ?? {}).filter((id) => !fired[id]).length;
-      if (quiet) parts.push(`${quiet} rules never fired since ${q.since}`);
+      if (quiet) parts.push(`${count(quiet, 'rule')} never fired since ${q.since}`);
     }
     fs.writeFileSync(file, JSON.stringify({ shown: new Date(now).toISOString() }) + '\n');
     return `codemyrules this week: ${parts.join(', ')}. Details: codemyrules report`;
