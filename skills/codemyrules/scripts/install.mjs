@@ -70,11 +70,12 @@ export function geminiHooks(cli, platform = process.platform) {
 
 // Codex hooks: the lint loop only, no guard (a Codex PreToolUse hook cannot ask the user).
 // Codex has no project folder variable and runs hooks in the session's folder, so the command names the pinned CLI and the project by absolute path.
-// Timeouts in seconds; additionalContextLimit 0: the adapter already keeps findings short, and Codex would cut them at 2500 characters.
+// Timeouts in seconds. additionalContextLimit 0 only on PostToolUse, the one event whose additionalContext we use:
+// the adapter already keeps findings short, Codex would cut them at 2500 characters, and on Stop Codex warns that it ignores the field.
 export function codexHooks(projectDir) {
   const command = `node "${pinnedCli(projectDir)}" hook codex "${projectDir}"`;
-  const hook = (matcher, timeout) => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout, additionalContextLimit: 0 }] }];
-  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30), Stop: hook(undefined, 120) };
+  const hook = (matcher, timeout, extra) => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout, ...extra }] }];
+  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30, { additionalContextLimit: 0 }), Stop: hook(undefined, 120) };
 }
 
 // a hook command codemyrules wrote: a copied script (before the npm package) or the CLI, wherever it was installed

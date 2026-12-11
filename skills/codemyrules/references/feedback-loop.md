@@ -238,13 +238,15 @@ Verified end to end with Gemini CLI 0.70.0 on macOS: the guard prompt (also in Y
 The file is git-excluded.
 Each hook runs `codemyrules hook codex <project-dir>` from the pinned copy, by absolute path: Codex has no project folder variable and runs hooks in the folder the session started in, so a project that moves needs a reinstall.
 Codex gets the lint loop only, no guard: a Codex `PreToolUse` hook can allow or deny a call but not ask the user, and codemyrules never denies without asking (see the decision on harnesses without ask).
-- `PostToolUse` on `apply_patch`: the fast tier on every file the patch added, updated or moved; findings go back as `additionalContext`, with `additionalContextLimit: 0` so Codex does not cut them at 2500 characters.
+- `PostToolUse` on `apply_patch`: the fast tier on every file the patch added, updated or moved; findings go back as `additionalContext`, with `additionalContextLimit: 0` (on this hook only) so Codex does not cut them at 2500 characters.
 - `PreToolUse` and `PostToolUse` on `Bash`: the before/after snapshot, so files a command changed get the fast tier too; the guard's reasons are not reported.
 - `Stop`: the full tier; findings go back once with `decision: "block"`, which Codex turns into one more prompt, and after that one retry the user sees what is still failing as a `systemMessage`.
 
 Codex runs project hooks only in a trusted project, and only hooks the user reviewed and trusted (`/hooks`); a changed hook needs trust again.
 The installer refuses a `.codex/hooks.json` that git tracks, has comments, is not valid JSON or is not a JSON object, as for Gemini.
 CI is the safety net for ignore comments and lint config changes in Codex.
+
+Verified end to end with Codex CLI 0.166.0 on macOS: the shell path and the `Stop` retry with a local model through Ollama, and the `apply_patch` path with a scripted model (Codex against a fake Responses endpoint); not on Windows.
 
 ## Files
 

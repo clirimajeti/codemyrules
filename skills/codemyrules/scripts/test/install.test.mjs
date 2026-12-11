@@ -715,6 +715,8 @@ test('--harness codex merges into .codex/hooks.json: lint loop only; reinstall k
   assert.deepEqual(Object.keys(s.hooks), ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop']);
   assert.equal(s.hooks.PreToolUse[0].matcher, '^Bash$');
   assert.equal(s.hooks.PostToolUse[0].matcher, '^(apply_patch|Bash)$');
+  // Codex warns about additionalContextLimit on an event that cannot return additionalContext
+  assert.deepEqual(Object.entries(s.hooks).filter(([, e]) => e.at(-1).hooks[0].additionalContextLimit === 0).map(([k]) => k), ['PostToolUse']);
   const cmd = s.hooks.Stop[0].hooks[0].command;
   assert.equal(cmd, `node "${pinnedCli(dir)}" hook codex "${dir}"`);
   assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' }).stdout, '');
