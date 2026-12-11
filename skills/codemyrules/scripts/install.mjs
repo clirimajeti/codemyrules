@@ -245,7 +245,9 @@ export function plan(projectDir, loopConfig, cli, harnesses = ['claude']) {
   return items;
 }
 
-const FORMATS = ['eslint', 'ast-grep', 'ruff', 'oxlint', psa.FORMAT, ...arch.FORMATS];
+const FORMATS = ['eslint', 'ast-grep', 'ruff', 'oxlint', 'sarif', psa.FORMAT, ...arch.FORMATS];
+// the elements a file-scope command takes the files through: one per file, or one joined argument
+const FILES = ['{files}', '{files-joined}', '{files-comma}'];
 const SCOPES = ['file', 'project'];
 const TIERS = ['fast', 'full'];
 const isStrList = (v) => Array.isArray(v) && v.every((x) => typeof x === 'string');
@@ -287,8 +289,9 @@ export function validateLoopConfig(cfg, projectDir) {
     if (!FORMATS.includes(l.format)) errs.push(`${at}.format is "${l.format}", expected one of ${FORMATS.join(', ')}`);
     if (!isStrList(l.command) || !l.command.length) errs.push(`${at}.command must be a list of strings, not one string`);
     else if (l.scope === 'project') {
-      if (l.command.includes('{files}')) errs.push(`${at}: scope "project" runs the command once for the whole project, so it must not contain "{files}"`);
-    } else if (!l.command.includes('{files}')) errs.push(`${at}.command must contain the element "{files}"`);
+      if (FILES.some((f) => l.command.includes(f))) errs.push(`${at}: scope "project" runs the command once for the whole project, so it must not contain "{files}"`);
+    } else if (!FILES.some((f) => l.command.includes(f))) errs.push(`${at}.command must contain the element "{files}" (or "{files-joined}" / "{files-comma}" for one argument with the files joined by the path separator / by commas)`);
+    if (l.exclude !== undefined && (!isStrList(l.exclude) || !l.exclude.length)) errs.push(`${at}.exclude must be a list of project-relative path patterns, like ["backends/billing/**"]`);
     if (l.scope !== undefined && !SCOPES.includes(l.scope)) errs.push(`${at}.scope is "${l.scope}", expected file or project`);
     if (l.scope === 'project' && l.tier === 'fast') errs.push(`${at}: scope "project" needs the full tier; a whole-project run is too slow after every edit`);
     errs.push(...arch.validate(l, at));
@@ -302,6 +305,10 @@ export function validateLoopConfig(cfg, projectDir) {
       errs.push(`${at}: runs through "${runner}", which resolves the package on every edit (about 0.4 s with a warm cache, seconds or a download when cold, and a run past the 10 s limit counts as clean). Use the installed binary (node_modules/.bin/<tool>, or the tool on PATH), or move it to the full tier`);
     }
     if (l.format === psa.FORMAT) errs.push(...psa.validate(l, at, (f) => fs.existsSync(path.resolve(base, f))));
+    // java @file reads its arguments (class path, main class) from a file, which a build task writes once per machine
+    const java = isStrList(l.command) && /^java(?:\.exe)?$/i.test(path.basename(l.command[0] ?? ''));
+    const argFile = java ? l.command.slice(1).find((a) => a.startsWith('@') && a.length > 1) : undefined;
+    if (argFile && !fs.existsSync(path.resolve(base, argFile.slice(1)))) errs.push(`${at}: the argument file "${argFile.slice(1)}" does not exist; every run would fail. Run the build task that writes it, then install again`);
     if (isStrList(l.command)) {
       l.command.forEach((c, j) => {
         const file = (c === '-c' || c === '--config') ? l.command[j + 1] : undefined;

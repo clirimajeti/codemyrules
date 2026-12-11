@@ -193,6 +193,8 @@ Draft the config in a temporary file outside the project, as `loop.json`:
     { "name": "eslint", "format": "eslint", "command": ["node_modules/.bin/eslint", "-c", "eslint.config.suggestions.mjs", "--format", "json", "{files}"], "extensions": [".ts", ".vue"], "tier": "full" },
     { "name": "ruff", "format": "ruff", "command": ["ruff", "check", "--output-format=json", "{files}"], "extensions": [".py"], "tier": "full" },
     { "name": "oxlint", "format": "oxlint", "command": ["node_modules/.bin/oxlint", "-c", ".oxlintrc.suggestions.json", "--format", "json", "{files}"], "extensions": [".ts", ".tsx"], "tier": "fast", "cwd": "frontend" },
+    { "name": "detekt", "format": "sarif", "command": ["java", "@build/detekt-loop/detekt.args", "--config", "config/detekt.yml", "--build-upon-default-config", "--input", "{files-joined}", "--report", "sarif:{report}"], "extensions": [".kt"], "tier": "full", "exclude": ["billing/**"] },
+    { "name": "detekt-billing", "format": "sarif", "command": ["java", "@../build/detekt-loop/detekt.args", "--config", "../config/detekt.yml", "--config", "detekt-billing.yml", "--build-upon-default-config", "--baseline", "detekt-baseline.xml", "--input", "{files-joined}", "--report", "sarif:{report}"], "extensions": [".kt"], "tier": "full", "cwd": "billing" },
     { "name": "psscriptanalyzer", "format": "psscriptanalyzer", "command": ["pwsh", "-NoProfile", "-NonInteractive", "-File", ".claude/codemyrules/pkg/skills/codemyrules/scripts/core/psscriptanalyzer.ps1", "-Settings", "PSScriptAnalyzerSettings.suggestions.psd1", "{files}"], "extensions": [".ps1", ".psm1"], "tier": "full" }
   ],
   "protect": ["**/eslint.config.*", "**/.eslintrc*", "**/.oxlintrc*", "**/oxlint.config.*", "sgconfig*.yml", "ast-grep/**", "eslint-rules/**", "**/oxlint-rules/**", "**/detekt-baseline.xml"]
@@ -208,7 +210,12 @@ Draft the config in a temporary file outside the project, as `loop.json`:
   The end-of-turn check runs both tiers, so list each linter once, in the fastest tier it qualifies for.
 - **PSScriptAnalyzer**: always the full tier, through the wrapper the package ships (the pinned path in the example, relative to the folder the linter runs in), with `-Settings` naming the settings file the loop runs; `pwsh` 7 only, Windows PowerShell 5.1 cannot run the wrapper.
   Every finding blocks, whatever its severity, so the settings file the loop runs lists in `IncludeRules` only the rules the project enforces.
-- **Never**: Gradle detekt, Error Prone, or any tool that starts a JVM build; those stay in CI.
+- **detekt** (Kotlin projects that run detekt): the detekt command-line tool, never the Gradle task, in the full tier with `"format": "sarif"`, as [`references/feedback-loop.md`](references/feedback-loop.md) "detekt" describes.
+  It takes the files as one element, `"{files-joined}"` for detekt 2 (joined with the path separator) or `"{files-comma}"` for detekt 1, and writes SARIF only to a file: `"--report", "sarif:{report}"`.
+  Pass the same `--config` files, `--build-upon-default-config` and `--baseline` the project's Gradle build passes.
+  When the project has its own detekt rules (`detektPlugins`), start the tool with `java @<args file>` from a small Gradle task that writes the class path, so the loop runs the project's own detekt version and rules; the plan then includes that task and the one-time command, and `build/` must be ignored by git.
+- **Modules with their own detekt config**: when a module's Gradle build passes its own config or baseline (`detekt { config.setFrom(...) }`, `baseline = file(...)`), give it its own entry with `"cwd"` set to the module and the configs in the build's order (a later `--config` overrides an earlier one key by key), and add the module's path to the general entry's `"exclude"`, so no file is checked twice.
+- **Never**: a Gradle or Maven build (Gradle detekt, Error Prone); those stay in CI.
   The one exception is archmyrules' JVM architecture tests (ArchUnit, Konsist), when one timed run takes under 30 seconds (below).
 - **Architecture**: add each loop entry archmyrules handed over in step 4, as [`references/feedback-loop.md`](references/feedback-loop.md) "Architecture formats and project scope" describes.
   `dependency-cruiser` runs with `"{files}"` like any file-scope linter, in the fast or the full tier.
@@ -216,7 +223,9 @@ Draft the config in a temporary file outside the project, as `loop.json`:
   JVM tests get an entry only when one timed run takes under 30 seconds; otherwise they stay in CI, and the report says so with the time measured.
   ESLint-based rules (eslint-plugin-boundaries, `import/no-restricted-paths`, Nx) run in the project's `eslint` entry: when the loop already has one for that config, add nothing.
 - **Suggestions layer**: when a sub-skill built one, the loop runs it instead of the main config (`-c eslint.config.suggestions.mjs`, `-c sgconfig.suggestions.yml`, `-c .oxlintrc.suggestions.json`, `-Settings PSScriptAnalyzerSettings.suggestions.psd1`, as in the example), so rules the existing code breaks still guard every changed line; without one, drop the `-c`.
-- `command` is the project's own invocation with JSON output, and `"{files}"` is its own element, except in a project-scope entry, which has none.
+- `command` is the project's own invocation with JSON output, and `"{files}"` (or `"{files-joined}"` / `"{files-comma}"`) is its own element, except in a project-scope entry, which has none.
+  `{report}` inside an element is a temporary file the tool writes its report to; the loop reads that file instead of stdout.
+  `"exclude"`: project-relative path patterns the entry skips.
   `extensions` are the file types that linter covers in this project.
 - **Monorepos**: when a linter and its config live in one package (`apps/web/` with its own `node_modules` and `eslint.config.mjs`), add `"cwd": "apps/web"` and write `command` as it runs from there; list one entry per package that lints differently.
   The linter then starts in that folder and gets only the edited files inside it, so another package's files never reach the wrong config.
@@ -226,7 +235,7 @@ Draft the config in a temporary file outside the project, as `loop.json`:
 - **Architecture `protect`**: the model doc at the path from archmyrules' hand-back (not always `docs/architecture.md`), every file that holds a rule or test archmyrules wrote (`.dependency-cruiser*`, `**/ArchitectureTest.*`, `**/archunit.properties`, the ESLint config), and every baseline file: the dependency-cruiser known-violations file, the ArchUnit `FreezingArchRule` store folder (such as `src/test/resources/archunit_store/**`), and `eslint-suppressions.json`.
   Protect a standalone `.importlinter` file as a whole; never all of `setup.cfg` or `pyproject.toml`: the guard already asks for edits to their import-linter sections (`[importlinter]`, `[importlinter:contract:<name>]`, `[tool.importlinter]`), as for the other lint settings above.
 
-The installer validates the config (formats, tiers, `command` as a list with `"{files}"` or a project-scope entry without it, every `-c` or `--config` path existing, the command's tool installed (on `PATH`, or a path in the project), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
+The installer validates the config (formats, tiers, `command` as a list with `"{files}"` (or a joined form) or a project-scope entry without it, every `-c` or `--config` path existing, the `@` argument file of a `java` command existing, `exclude` as a list, the command's tool installed (on `PATH`, or a path in the project), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
 The installer copies the globally installed `codemyrules` npm package into `.claude/codemyrules/pkg/`, records its version and sha256 in `pin.json`, and the hooks run that copy, so an npm update reaches the project only when the installer runs there again.
 Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install --global codemyrules@<version>`, with `<version>` set to this skill's version, approved together with the loop, and run before the installer.
 Run the installer as a dry run and show its plan:
