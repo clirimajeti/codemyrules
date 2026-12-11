@@ -5,6 +5,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-11
+
+### Added
+
+- Weekly report: `codemyrules report [<project-dir>] [--since 7d|30d|<YYYY-MM-DD>]` shows the findings of the window next to the window before it, the top rules, the turns sent back and how many the retry fixed, and the changes the guard stopped, by kind.
+  With a baseline it adds the numbers since the baseline and the advice.
+  `measure report` is the same command.
+- A weekly line at session start, shown to the user only, at most once in 7 days: in Claude Code and Gemini CLI as a `SessionStart` message, in pi as a notice.
+  `"weeklySummary": false` in `loop.json` turns it off.
+- The failure log also records the retry result of a sent-back turn (`retry-pass`, `retry-fail`) and each change the guard stopped (`ask`, by kind).
+- detekt in the loop: the `sarif` format, the `{files-joined}` and `{files-comma}` placeholders for tools that take one list of files, and `{report}` for tools that write their report to a file.
+  The docs show the detekt 1.x and 2.x commands and a Gradle task that writes the `java` argument file.
+- A linter entry can have an `exclude` list, so a module with its own config gets its own entry and the root entry skips it.
+- Codex: `--harness codex` merges the lint loop into `.codex/hooks.json` (edits through `apply_patch` and the shell, and the end-of-turn check).
+  Codex gets no guard, because a Codex hook cannot ask the user.
+
+### Changed
+
+- "Never fired" advice looks at the last 30 days, or since the baseline when that is younger.
+- The installer refuses an `@` argument file of a `java` command that does not exist, and an `exclude` that is not a list of strings.
+- On Windows the installer refuses a linter command that is a script shim (such as an npm `.cmd` file), which Node cannot start without a shell, and names the JavaScript entry to run through `node` instead.
+
+### Fixed
+
+- A linter failure note skips the JVM `WARNING:` lines and shows the first real error.
+
 ## [0.10.0] - 2026-12-07
 
 ### Added
