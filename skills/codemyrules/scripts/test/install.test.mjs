@@ -5,7 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PINNED_CLI_IN_HOOKS, findExecutable, geminiHooks, hookEntries, mergeSettings, packageFiles, pinnedCli, treeHash, validateLoopConfig } from '../install.mjs';
+import { PINNED_CLI_IN_HOOKS, findExecutable, geminiHooks, hookEntries, mergeSettings, packageFiles, pinnedCli, runsOnWindows, treeHash, validateLoopConfig as validateOn } from '../install.mjs';
+
+// validated as on Linux unless a test names the platform: on Windows the empty fake tools below would be script shims
+const validateLoopConfig = (cfg, dir, opts = { platform: 'linux' }) => validateOn(cfg, dir, opts);
 
 const INSTALL = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'install.mjs');
 const CLI = path.join(path.dirname(INSTALL), 'cli.mjs');
@@ -443,9 +446,9 @@ test('without --harness a first install picks Copilot from .github/copilot-instr
 
 test('an unknown harness exits 2 and writes nothing', (t) => {
   const { dir, cfg } = tempRepo(t);
-  const r = run(dir, cfg, '--harness', 'codex', '--apply');
+  const r = run(dir, cfg, '--harness', 'cursor', '--apply');
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /unknown harness codex/);
+  assert.match(r.stderr, /unknown harness cursor/);
   assert.ok(!fs.existsSync(path.join(dir, '.claude')));
 });
 
@@ -699,5 +702,53 @@ test('validateLoopConfig: joined file placeholders, exclude, and a java argument
     assert.deepEqual(validateLoopConfig(detekt({ exclude: ['mod/**'] }, ['java', '@build/detekt.args', '--input', '{files-comma}']), dir), []);
     assert.match(validateLoopConfig(detekt({ exclude: 'mod/**' }), dir).join('\n'), /exclude must be a list/);
     assert.match(validateLoopConfig(detekt({}, ['java', '@build/detekt.args', '--input', 'src']), dir).join('\n'), /must contain the element "\{files\}"/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('--harness codex merges into .codex/hooks.json: lint loop only; reinstall keeps it, status shows it, uninstall removes it, a tracked file is refused', (t) => {
+  const { dir, cfg } = tempRepo(t);
+  fs.mkdirSync(path.join(dir, '.codex'));
+  const mine = { hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } };
+  fs.writeFileSync(path.join(dir, '.codex/hooks.json'), JSON.stringify(mine));
+  assert.equal(run(dir, cfg, '--harness', 'codex', '--apply').status, 0);
+  const s = JSON.parse(fs.readFileSync(path.join(dir, '.codex/hooks.json'), 'utf8'));
+  assert.deepEqual(Object.keys(s.hooks), ['SessionStart', 'PreToolUse', 'PostToolUse', 'Stop']);
+  assert.equal(s.hooks.PreToolUse[0].matcher, '^Bash$');
+  assert.equal(s.hooks.PostToolUse[0].matcher, '^(apply_patch|Bash)$');
+  // Codex warns about additionalContextLimit on an event that cannot return additionalContext
+  assert.deepEqual(Object.entries(s.hooks).filter(([, e]) => e.at(-1).hooks[0].additionalContextLimit === 0).map(([k]) => k), ['PostToolUse']);
+  const cmd = s.hooks.Stop[0].hooks[0].command;
+  assert.equal(cmd, `node "${pinnedCli(dir)}" hook codex "${dir}"`);
+  assert.equal(spawnSync('git', ['status', '--porcelain'], { cwd: dir, encoding: 'utf8' }).stdout, '');
+  // reinstall without --harness keeps codex and changes nothing
+  assert.match(run(dir, cfg).stdout, /nothing to change/);
+  assert.match(spawnSync('node', [CLI, 'status', dir], { encoding: 'utf8' }).stdout, /^codex: \.codex\/hooks\.json, 3 entries$/m);
+  assert.equal(spawnSync('node', [CLI, 'uninstall', dir, '--apply'], { encoding: 'utf8' }).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, '.codex/hooks.json'), 'utf8')), mine);
+  // a hooks file the team shares through git is refused
+  spawnSync('git', ['add', '-f', '.codex/hooks.json'], { cwd: dir });
+  const r = run(dir, cfg, '--harness', 'codex', '--apply');
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /\.codex\/hooks\.json is tracked by git/);
+});
+
+test('on Windows a script shim is refused: Node starts only .exe and .com files without a shell', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
+  try {
+    fs.mkdirSync(path.join(dir, 'node_modules/.bin'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'node_modules/eslint/bin'), { recursive: true });
+    for (const f of ['node_modules/.bin/eslint', 'node_modules/.bin/eslint.cmd', 'node_modules/eslint/bin/eslint.js']) fs.writeFileSync(path.join(dir, f), '');
+    const bin = path.join(dir, 'bin');
+    fs.mkdirSync(bin);
+    for (const f of ['node', 'node.exe', 'ruff', 'ruff.cmd']) fs.writeFileSync(path.join(bin, f), '');
+    const env = { PATH: bin };
+    const cfg = (command) => ({ linters: [{ name: 'l', format: 'eslint', command: [...command, '{files}'], extensions: ['.ts'], tier: 'full' }], protect: [] });
+    const win = (command) => validateLoopConfig(cfg(command), dir, { platform: 'win32', env });
+    assert.match(win(['node_modules/.bin/eslint']).join('\n'), /script shim .*\["node", "node_modules\/eslint\/bin\/eslint\.js"/);
+    assert.match(win(['ruff']).join('\n'), /script shim/);
+    assert.deepEqual(win(['node', 'node_modules/eslint/bin/eslint.js']), []);
+    // elsewhere the shim runs
+    assert.deepEqual(validateLoopConfig(cfg(['node_modules/.bin/eslint']), dir, { platform: 'darwin', env }), []);
+    assert.equal(runsOnWindows('C:\\tools\\ruff.exe', dir, env), true);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

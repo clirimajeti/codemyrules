@@ -110,7 +110,22 @@ Gemini runs project hooks only in a trusted folder: trust the project when Gemin
 </details>
 
 <details>
-<summary><strong>Install for Codex, Cursor and others</strong></summary>
+<summary><strong>Install for Codex</strong></summary>
+
+Install the skill and its three sub-skills with one command:
+
+```bash
+for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do npx skills add clirimajeti/$s -a codex; done
+```
+
+Then ask in your own words, as above.
+The skill installs the feedback loop as Codex hooks in `.codex/hooks.json`, with the lint feedback only: Codex hooks cannot ask you, so there is no guard.
+Codex runs project hooks only in a trusted project, after you trust them in `/hooks`.
+
+</details>
+
+<details>
+<summary><strong>Install for Cursor and others</strong></summary>
 
 Install the skill and its three sub-skills with one command:
 
@@ -119,7 +134,7 @@ for s in codemyrules eslint-pattern-rules backend-pattern-rules archmyrules; do 
 ```
 
 The rules and the doc cleanup work in every harness.
-The feedback loop runs only in Claude Code, pi, opencode, the GitHub Copilot CLI and the Gemini CLI, see [Harness support](#harness-support).
+The feedback loop runs only in Claude Code, pi, opencode, the GitHub Copilot CLI, the Gemini CLI and Codex, see [Harness support](#harness-support).
 
 </details>
 
@@ -135,9 +150,9 @@ codemyrules install . --config loop.json           # dry run: shows the plan and
 codemyrules install . --config loop.json --apply   # installs it
 ```
 
-Without `--harness`, the installer picks the harness the project is set up for: `.claude/` gives Claude Code hooks, `.pi/` a pi extension, `.opencode/` or `opencode.json` an opencode plugin, `.github/hooks/` or `.github/copilot-instructions.md` Copilot CLI hooks, `.gemini/` or `GEMINI.md` Gemini CLI hooks.
+Without `--harness`, the installer picks the harness the project is set up for: `.claude/` gives Claude Code hooks, `.pi/` a pi extension, `.opencode/` or `opencode.json` an opencode plugin, `.github/hooks/` or `.github/copilot-instructions.md` Copilot CLI hooks, `.gemini/` or `GEMINI.md` Gemini CLI hooks, `.codex/` Codex hooks.
 A `.claude/` folder that holds only codemyrules' own setup does not count.
-With none of them it installs for Claude Code, and with more than one it asks you to choose: `--harness claude`, `pi`, `opencode`, `copilot`, `gemini`, or a comma-separated list such as `claude,pi` for several.
+With none of them it installs for Claude Code, and with more than one it asks you to choose: `--harness claude`, `pi`, `opencode`, `copilot`, `gemini`, `codex`, or a comma-separated list such as `claude,pi` for several.
 
 `loop.json` names your linters per tier and the files the guard protects:
 
@@ -153,7 +168,7 @@ With none of them it installs for Claude Code, and with more than one it asks yo
 
 The installer checks the config and refuses a broken one before it writes anything.
 Formats are `eslint`, `oxlint`, `ast-grep`, `ruff`, `psscriptanalyzer` (PowerShell 7, full tier only), and for architecture rules `dependency-cruiser`, `import-linter` and `junit` (the last two check the whole project, full tier only), and the tiers are `fast` (after every edit) and `full` (at the end of each turn); step 5 of [`SKILL.md`](skills/codemyrules/SKILL.md) has every option.
-It needs Node 22 or later and Claude Code, pi, opencode 2, the GitHub Copilot CLI or the Gemini CLI.
+It needs Node 22 or later and Claude Code, pi, opencode 2, the GitHub Copilot CLI, the Gemini CLI or Codex.
 
 </details>
 
@@ -300,7 +315,7 @@ Three tiers, each silent when clean:
   A guard asks you before any edit that adds or moves an ignore comment or changes a lint config, rule file or baseline.
   A change made through `Bash` or `NotebookEdit` cannot be asked about first, so it is checked right after, and the agent is told to undo it or ask you.
 - **Private.**
-  The hooks go into `.claude/settings.local.json` (in pi, the extension into `.pi/extensions/codemyrules.js`; in opencode, the plugin into `.opencode/plugins/codemyrules.js`; in the Copilot CLI, the hooks into `.github/hooks/codemyrules.json`; in the Gemini CLI, the hooks into `.gemini/settings.json`), the config into `.claude/codemyrules/`, and all of them into `.git/info/exclude`.
+  The hooks go into `.claude/settings.local.json` (in pi, the extension into `.pi/extensions/codemyrules.js`; in opencode, the plugin into `.opencode/plugins/codemyrules.js`; in the Copilot CLI, the hooks into `.github/hooks/codemyrules.json`; in the Gemini CLI, the hooks into `.gemini/settings.json`; in Codex, the hooks into `.codex/hooks.json`), the config into `.claude/codemyrules/`, and all of them into `.git/info/exclude`.
   No tracked file changes.
   Sharing it with your team is a later, separate step.
 - **Pinned per project.**
@@ -320,7 +335,8 @@ Three tiers, each silent when clean:
 | [opencode](https://opencode.ai) 2 | yes | yes, through a project plugin (`codemyrules install . --harness opencode --apply`) |
 | [GitHub Copilot CLI](https://github.com/github/copilot-cli) | yes | yes, through project hooks (`codemyrules install . --harness copilot --apply`) |
 | [Gemini CLI](https://github.com/google-gemini/gemini-cli) | yes | yes, through project hooks (`codemyrules install . --harness gemini --apply`) |
-| Codex, Cursor and others | yes | not yet |
+| [Codex](https://github.com/openai/codex) | yes | lint feedback only, no guard, through project hooks (`codemyrules install . --harness codex --apply`) |
+| Cursor and others | yes | not yet |
 
 In pi the guard asks through pi's own confirm dialog; in print or JSON mode, with nobody to ask, a flagged edit is refused.
 pi loads project extensions only in a trusted project (`/trust`, or `-a` for one run).
@@ -338,7 +354,9 @@ The hooks use the absolute path of the project, so after you move the project, r
 The install stops if `.gemini/settings.json` is tracked by git, has comments or is not valid JSON.
 We tested this support with Gemini CLI 0.70.0 on macOS.
 We did not test it on Windows.
-Support for Codex and other harnesses is in progress.
+Codex hooks can allow or deny a tool call but not ask you, so Codex gets the lint feedback without the guard; CI stays the safety net there.
+Codex runs project hooks only in a trusted project, after you trust them in `/hooks`.
+Support for other harnesses is in progress.
 If your harness has hooks or a plugin API and you want it supported, open an issue.
 
 ## What It Leaves Alone
@@ -369,6 +387,7 @@ skills/codemyrules/
     ├── opencode.mjs            # opencode adapter: plugin with the guard, shell guard and both tiers
     ├── copilot.mjs             # GitHub Copilot CLI adapter: hooks with the guard, shell guard and both tiers
     ├── gemini.mjs              # Gemini CLI adapter: hooks with the guard, shell guard and both tiers
+    ├── codex.mjs               # Codex adapter: hooks with both tiers, no guard
     └── test/                   # node:test suites, and release-check.mjs
 evals/                          # claude plugin eval cases for the skill
 scripts/eval.sh                 # runs them, with the three sub-skill plugins staged next to it
