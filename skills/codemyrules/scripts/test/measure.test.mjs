@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { architectureNumbers, docTokens, logStats } from '../measure.mjs';
+import { architectureNumbers, docTokens, logStats, parseSince, weeklyLine } from '../measure.mjs';
 
 const script = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'measure.mjs');
 const git = (cwd, ...args) => execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd, stdio: 'pipe' });
@@ -257,5 +257,103 @@ test('a new model file that git would track but has not been added is found', ()
     fs.mkdirSync(path.join(dir, 'ignored'));
     fs.writeFileSync(path.join(dir, 'ignored/a.md'), modelDoc('confirmed', 9));
     assert.deepEqual(architectureNumbers(dir), { architecture: { rules: 3, baselined: 1, status: 'draft' } });
+  });
+});
+
+const DAY = 24 * 3600 * 1000;
+const writeLog = (dir, rows) => {
+  fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/failures.log'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+};
+const ago = (days) => new Date(Date.now() - days * DAY).toISOString();
+
+test('parseSince takes days and dates, refuses the rest', () => {
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  assert.equal(parseSince('7d', now), now - 7 * DAY);
+  assert.equal(parseSince('2026-12-01', now), new Date('2026-12-01T00:00:00').getTime());
+  for (const bad of ['', '7', 'week', '2026-13-45']) assert.equal(parseSince(bad, now), null);
+});
+
+test('report compares the window with the one before: findings, top rules, fix rate, guard asks', () => {
+  withRepo((dir) => {
+    const t1 = ago(1), t2 = ago(2);
+    writeLog(dir, [
+      { ts: ago(10), event: 'edit', ruleId: 'gen-a', file: 'a.ts', line: 1 },
+      { ts: ago(10), event: 'edit', ruleId: 'gen-b', file: 'a.ts', line: 1 },
+      { ts: ago(10), event: 'edit', ruleId: 'gen-b', file: 'a.ts', line: 2 },
+      { ts: t2, event: 'turn', ruleId: 'gen-a', file: 'a.ts', line: 1 },
+      { ts: t2, event: 'turn', ruleId: 'gen-a', file: 'b.ts', line: 1 },
+      { ts: ago(2), event: 'retry-pass', count: 2 },
+      { ts: t1, event: 'turn', ruleId: 'gen-c', file: 'c.ts', line: 1 },
+      { ts: ago(1), event: 'retry-fail', count: 1 },
+      { ts: ago(1), event: 'ask', reason: 'suppression' },
+      { ts: ago(1), event: 'ask', reason: 'suppression' },
+      { ts: ago(1), event: 'ask', reason: 'protected' },
+    ]);
+    fs.appendFileSync(path.join(dir, '.claude/codemyrules/failures.log'), '{"ts":\n');
+    const out = execFileSync('node', [script, 'report', dir], { encoding: 'utf8' });
+    assert.match(out, /^findings: 3 \(before: 3\)$/m);
+    assert.match(out, /^ {2}gen-a: 2 \(before: 1\)\n {2}gen-c: 1 \(before: 0\)$/m);
+    assert.doesNotMatch(out, /gen-b/);
+    assert.match(out, /^sent back 2 turns, 1 fixed on the retry, 1 still failing after it$/m);
+    assert.match(out, /^guard: 3 changes needed the user \(2 suppression, 1 protected\)$/m);
+    assert.match(out, /^no baseline/m);
+    const month = execFileSync('node', [script, 'report', dir, '--since=30d'], { encoding: 'utf8' });
+    assert.match(month, /^findings: 6 \(before: 0\)$/m);
+    // `codemyrules report` and the old `measure report` print the same
+    assert.equal(execFileSync('node', [path.join(path.dirname(script), 'cli.mjs'), 'report', dir], { encoding: 'utf8' }), out);
+    assert.equal(spawnSync('node', [script, 'report', dir, '--since', 'soon']).status, 2);
+  });
+});
+
+test('report: "never fired" looks at the last 30 days, not the whole log', () => {
+  withRepo((dir) => {
+    fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'a'.repeat(400));
+    git(dir, 'add', 'CLAUDE.md');
+    fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
+    fs.writeFileSync(path.join(dir, '.claude/codemyrules/baseline.json'), JSON.stringify({ date: ago(90), docTokens: 100, alwaysTokens: 100, onDemandTokens: 0, rules: { 'gen-old': 0, 'gen-new': 0 } }));
+    writeLog(dir, [{ ts: ago(60), event: 'edit', ruleId: 'gen-old', file: 'a.ts', line: 1 }, { ts: ago(3), event: 'edit', ruleId: 'gen-new', file: 'a.ts', line: 1 }]);
+    const out = execFileSync('node', [script, 'report', dir], { encoding: 'utf8' });
+    assert.match(out, new RegExp(`gen-old has not failed since ${ago(30).slice(0, 10)}`));
+    assert.doesNotMatch(out, /gen-new has not failed/);
+    assert.match(out, /gen-old: 0 open at baseline, 1 logged failures since/);
+  });
+});
+
+test('weeklyLine: once in 7 days, only after a week with rows, off with weeklySummary false', () => {
+  withRepo((dir) => {
+    const now = Date.now();
+    assert.equal(weeklyLine(dir, now), null); // nothing logged
+    const t = ago(1);
+    writeLog(dir, [
+      { ts: ago(9), event: 'edit', ruleId: 'gen-a', file: 'a.ts', line: 1 },
+      { ts: t, event: 'turn', ruleId: 'gen-b', file: 'a.ts', line: 1 },
+      { ts: t, event: 'turn', ruleId: 'gen-b', file: 'a.ts', line: 2 },
+      { ts: ago(1), event: 'retry-pass', count: 2 },
+      { ts: ago(1), event: 'ask', reason: 'protected' },
+    ]);
+    fs.writeFileSync(path.join(dir, '.claude/codemyrules/baseline.json'), JSON.stringify({ date: ago(40), rules: { 'gen-a': 0, 'gen-b': 0, 'gen-c': 0 } }));
+    assert.equal(weeklyLine(dir, now), 'codemyrules this week: 2 findings (last week 1), 1 of 1 sent-back turn fixed, top rule gen-b, guard stepped in once, 1 rule never fired since '
+      + `${new Date(now - 30 * DAY).toISOString().slice(0, 10)}. Details: codemyrules report`);
+    assert.equal(weeklyLine(dir, now + DAY), null); // shown a day ago
+    assert.ok(weeklyLine(dir, now + 7 * DAY + 1000) === null); // a week later, but nothing logged in that week
+    fs.appendFileSync(path.join(dir, '.claude/codemyrules/failures.log'), JSON.stringify({ ts: new Date(now + 7 * DAY).toISOString(), event: 'edit', ruleId: 'gen-a', file: 'a.ts', line: 1 }) + '\n');
+    fs.rmSync(path.join(dir, '.claude/codemyrules/weekly.json'));
+    fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), '{"weeklySummary": false}');
+    assert.equal(weeklyLine(dir, now + 7 * DAY + 1000), null);
+    fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), '{nope');
+    assert.equal(weeklyLine(dir, now + 7 * DAY + 1000), null); // an error means no line
+  });
+});
+
+test('the SessionStart hook prints the weekly line as a systemMessage, and nothing the second time', () => {
+  withRepo((dir) => {
+    writeLog(dir, [{ ts: ago(1), event: 'edit', ruleId: 'gen-a', file: 'a.ts', line: 1 }]);
+    const cli = path.join(path.dirname(script), 'cli.mjs');
+    const run = () => spawnSync('node', [cli, 'hook', 'start'], { input: JSON.stringify({ cwd: dir, hook_event_name: 'SessionStart' }), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+    const r = run();
+    assert.equal(r.status, 0);
+    assert.match(JSON.parse(r.stdout).systemMessage, /^codemyrules this week: 1 finding \(last week 0\), top rule gen-a\. Details: codemyrules report$/);
+    assert.equal(run().stdout, '');
   });
 });

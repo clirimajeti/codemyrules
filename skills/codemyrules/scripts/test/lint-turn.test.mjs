@@ -70,8 +70,19 @@ test('lets the turn end after one block with a systemMessage, logged once', () =
   assert.ok(msg.startsWith('codemyrules: still failing after one retry:'));
   assert.match(msg, /src\/a\.ts:2/);
   assert.doesNotMatch(msg, /Fix these before you finish/);
-  assert.equal(fs.readFileSync(path.join(dir, '.claude/codemyrules/failures.log'), 'utf8').trim().split('\n').length, 1);
+  const rows = fs.readFileSync(path.join(dir, '.claude/codemyrules/failures.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((x) => x.event), ['turn', 'retry-fail']);
+  assert.equal(rows[1].count, 1);
   assert.equal(fs.existsSync(turnFile(dir)), false);
+}));
+
+test('a retry that passes is logged with the number of findings sent back', () => withRepo(undefined, (dir) => {
+  edit(dir, 'a.ts', 2);
+  assert.equal(run(dir, { stop_hook_active: false }).status, 2);
+  fs.writeFileSync(path.join(dir, 'src/a.ts'), content(6)); // the fix: line 2 is back as committed
+  assert.equal(run(dir, { stop_hook_active: true }).status, 0);
+  const rows = fs.readFileSync(path.join(dir, '.claude/codemyrules/failures.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((x) => [x.event, x.count]), [['turn', undefined], ['retry-pass', 1]]);
 }));
 
 test('a pre-existing error in a file not edited this turn does not block', () => withRepo(undefined, (dir) => {

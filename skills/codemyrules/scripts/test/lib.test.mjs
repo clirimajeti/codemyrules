@@ -223,7 +223,9 @@ test('readLoopConfig normalises wrong shapes and still throws on invalid JSON', 
     fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
     const f = path.join(dir, '.claude/codemyrules/loop.json');
     fs.writeFileSync(f, '{"protect": "x", "linters": {}}');
-    assert.deepEqual(readLoopConfig(dir), { linters: [], protect: [] });
+    assert.deepEqual(readLoopConfig(dir), { linters: [], protect: [], weeklySummary: true });
+    fs.writeFileSync(f, '{"weeklySummary": false}');
+    assert.equal(readLoopConfig(dir).weeklySummary, false);
     fs.writeFileSync(f, '{nope');
     assert.throws(() => readLoopConfig(dir));
   });
@@ -281,7 +283,7 @@ test('readLoopConfig drops malformed entries', () => {
       protect: ['a/**', 3, null, { x: 1 }],
       linters: [good, null, 'x', { name: 'n', command: 'eslint', extensions: ['.ts'] }, { name: 'm', command: ['x'] }],
     }));
-    assert.deepEqual(readLoopConfig(dir), { linters: [good], protect: ['a/**'] });
+    assert.deepEqual(readLoopConfig(dir), { linters: [good], protect: ['a/**'], weeklySummary: true });
   });
 });
 

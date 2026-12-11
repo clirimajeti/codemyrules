@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { contentReason, protectReason } from './checks.mjs';
+import { contentReason, logAsk, protectReason } from './checks.mjs';
 import { CONFIG_DIR, HARNESS_FILES, committedFiles, dirtyFiles, gitDir, hashFiles, headCommit, isSecretFile, matchesPattern, readBlob, readLoopConfig } from './lib.mjs';
 import { lintFast, recordEdited } from './loop.mjs';
 
@@ -182,6 +182,7 @@ export function checkChanges(cwd, id, sessionId, command) {
       if (reason) reasons.push(reason.replace(/^this edit/, 'this command'));
     }
   } catch (e) { notes.push(skipped(e)); }
+  logAsk(cwd, reasons, 'shell');
   return { reasons, notes, installed, findings };
 }
 

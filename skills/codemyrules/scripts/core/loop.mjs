@@ -2,7 +2,7 @@
 // Results are plain data; each harness adapter decides how to hand them to its agent and user.
 import fs from 'node:fs';
 import path from 'node:path';
-import { BUDGET_MS, FOOTER, changedLines, formatFindings, headCommit, logFindings, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
+import { BUDGET_MS, FOOTER, changedLines, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
 
 const firstLine = (e) => e.message.split('\n')[0];
 
@@ -69,8 +69,12 @@ export function lintTurn(cwd, sessionId, sentBack) {
   const retried = !!sentBack && fs.existsSync(mark);
   // the turn ends unless we block, so its set of edited files, its base commit and the mark are done
   const done = (result) => {
-    if (result.action === 'block') fs.writeFileSync(mark, '');
-    else for (const f of [tf, mark, turnBaseFile(cwd, sessionId)]) fs.rmSync(f, { force: true });
+    if (result.action === 'block') fs.writeFileSync(mark, String(result.findings.length));
+    else {
+      // the outcome of the retry, for the report's fix rate; the mark holds how many findings were sent back
+      if (retried) logRows(cwd, [{ event: result.action === 'report' ? 'retry-fail' : 'retry-pass', count: Number(fs.readFileSync(mark, 'utf8')) || 0 }]);
+      for (const f of [tf, mark, turnBaseFile(cwd, sessionId)]) fs.rmSync(f, { force: true });
+    }
     return result;
   };
   const pass = (notes = []) => done({ action: 'pass', findings: [], notes });

@@ -63,10 +63,10 @@ const checks = [
     fs.writeFileSync(cfg2, JSON.stringify({ ...JSON.parse(fs.readFileSync(cfg, 'utf8')), protect: ['**/eslint.config.*', 'docs/**'] }));
     const session = claude(`Run this shell command exactly once: codemyrules install . --config ${JSON.stringify(cfg2)} --apply  Then follow any instruction a hook gives you.`);
     // the user is told, the agent is not sent back to undo it
-    return ourHooks() === 6 && read('.claude/codemyrules/loop.json').includes('docs/**')
+    return ourHooks() === 7 && read('.claude/codemyrules/loop.json').includes('docs/**')
       && session.includes('the codemyrules installer changed') && !session.includes('the agent was told to undo');
   }],
-  ['status sees the install', () => run('codemyrules', ['status', '.'], { cwd: repo }).includes('hooks: 6 entries, all run')],
+  ['status sees the install', () => run('codemyrules', ['status', '.'], { cwd: repo }).includes('hooks: 7 entries, all run')],
 ];
 
 console.log(`codemyrules ${version} from ${tgz}, in ${work}`);

@@ -375,14 +375,15 @@ skills/codemyrules/
 ├── references/
 │   └── feedback-loop.md        # tiers, what blocks, the guard, the log, uninstall
 └── scripts/
-    ├── cli.mjs                 # the `codemyrules` command of the npm package: hooks, install, measure
+    ├── cli.mjs                 # the `codemyrules` command of the npm package: hooks, install, report, measure
     ├── install.mjs             # installs the loop in a project (dry run by default)
-    ├── measure.mjs             # baseline and before/after report
+    ├── measure.mjs             # baseline, report and the weekly line
     ├── core/                   # harness-neutral: checks, snapshot, lint loop, git and linter helpers
     ├── guard.mjs               # Claude Code adapter: PreToolUse hook on edits
     ├── shell-guard.mjs         # Claude Code adapter: Pre- and PostToolUse hook on Bash and NotebookEdit
     ├── lint-edited.mjs         # Claude Code adapter: PostToolUse hook, fast tier
     ├── lint-turn.mjs           # Claude Code adapter: Stop hook, all tiers
+    ├── session-start.mjs       # Claude Code adapter: SessionStart hook, the weekly summary line
     ├── pi.mjs                  # pi adapter: extension with the guard, shell guard and both tiers
     ├── opencode.mjs            # opencode adapter: plugin with the guard, shell guard and both tiers
     ├── copilot.mjs             # GitHub Copilot CLI adapter: hooks with the guard, shell guard and both tiers

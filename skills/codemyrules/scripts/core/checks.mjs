@@ -2,7 +2,7 @@
 // and lint settings inside shared build files. Each returns a reason the user must approve, or null.
 import fs from 'node:fs';
 import path from 'node:path';
-import { CONFIG_DIR, HARNESS_FILES, isSecretFile, matchesPattern, readLoopConfig, realPath } from './lib.mjs';
+import { CONFIG_DIR, HARNESS_FILES, isSecretFile, logRows, matchesPattern, readLoopConfig, realPath } from './lib.mjs';
 
 export const SUPPRESSION = new RegExp([
   /eslint-disable/, /oxlint-disable/, /\/[*/]\s*eslint\s+[@\w/-]+\s*:/, // inline ESLint config: /* eslint no-console: "off" */
@@ -123,8 +123,26 @@ function touchedLines(text, edits) {
   return { olds, news };
 }
 
+// the short kind of a reason, for the report: never the message itself, which names files
+export function askKind(reason) {
+  if (/lint suppression/.test(reason)) return 'suppression';
+  if (/lint settings/.test(reason)) return 'settings';
+  if (/is protected|part of the codemyrules setup/.test(reason)) return 'protected';
+  return 'error';
+}
+
+// log that the guard stopped a change for the user; kind overrides askKind (the shell guard passes 'shell')
+export const logAsk = (cwd, reasons, kind) => logRows(cwd, reasons.map((r) => ({ event: 'ask', reason: kind ?? askKind(r) })));
+
 // edit: { file, content } for a whole-file write, or { file, edits: [{ oldText, newText, replaceAll }] } for replacements
+// Every adapter asks the user when this returns a reason, so this is where the ask is logged.
 export function checkEdit(cwd, edit) {
+  const reason = editReason(cwd, edit);
+  if (reason) logAsk(cwd, [reason]);
+  return reason;
+}
+
+function editReason(cwd, edit) {
   const inside = projectPath(cwd, edit.file);
   if (inside !== null) {
     const r = protectReason(cwd, inside);
