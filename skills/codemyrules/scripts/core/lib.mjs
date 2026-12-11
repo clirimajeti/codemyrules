@@ -16,8 +16,10 @@ export const OPENCODE_PLUGIN = '.opencode/plugins/codemyrules.js';
 export const COPILOT_HOOKS = '.github/hooks/codemyrules.json';
 // the Gemini CLI settings file the installer merges its hooks into; they run the pinned package's gemini adapter
 export const GEMINI_SETTINGS = '.gemini/settings.json';
+// the Codex hooks file the installer merges its hooks into; they run the pinned package's codex adapter
+export const CODEX_HOOKS = '.codex/hooks.json';
 // every file outside CONFIG_DIR the installer writes for a harness
-export const HARNESS_FILES = [SETTINGS_FILE, PI_EXTENSION, OPENCODE_PLUGIN, COPILOT_HOOKS, GEMINI_SETTINGS];
+export const HARNESS_FILES = [SETTINGS_FILE, PI_EXTENSION, OPENCODE_PLUGIN, COPILOT_HOOKS, GEMINI_SETTINGS, CODEX_HOOKS];
 const CONFIG_FILE = 'loop.json';
 const LOG_FILE = 'failures.log';
 
