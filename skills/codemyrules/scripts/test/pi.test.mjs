@@ -138,3 +138,16 @@ test('a command that discards uncommitted work tells the user how to restore', a
   await on('tool_result', { toolName: 'bash', toolCallId: 'd1', input, content: [], isError: false });
   assert.match(told.at(-1), /discarded uncommitted changes in 1 file.*To get them back/);
 });
+
+// a finished background batch, as tests-batch.mjs leaves it
+const BATCH_TEXT = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+const finishedBatch = (dir, session) => fs.writeFileSync(path.join(dir, `.claude/codemyrules/test-run-${session}.json`), JSON.stringify({ files: ['src/a.ts'], complete: true, text: BATCH_TEXT }));
+
+test('a finished batch with a failure reaches the agent as context', async (t) => {
+  const { dir, edit } = setup(t);
+  finishedBatch(dir, 's1');
+  const { call, result } = await edit('src/a.ts', 5);
+  assert.equal(call, undefined);
+  assert.equal(result.content[0].text, 'ok');
+  assert.equal(result.content.at(-1).text, BATCH_TEXT);
+});

@@ -123,3 +123,21 @@ test('blocks through a symlinked project dir when the linter reports realpaths',
     assert.match(r.stderr, /^a\.ts:2 x\/y bad/);
   } finally { cleanup(dir); cleanup(holder); }
 });
+
+// a finished background batch, as tests-batch.mjs leaves it
+const BATCH_TEXT = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+const finishedBatch = (dir, session) => fs.writeFileSync(path.join(dir, `.claude/codemyrules/test-run-${session}.json`), JSON.stringify({ files: ['src/a.ts'], complete: true, text: BATCH_TEXT }));
+
+test('a finished batch with a failure reaches the agent as context', () => {
+  const dir = setup('full');
+  try {
+    finishedBatch(dir, 's1');
+    const r = run(dir, path.join(dir, 'a.ts'), { session_id: 's1' });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.hookSpecificOutput.hookEventName, 'PostToolUse');
+    assert.equal(out.hookSpecificOutput.additionalContext, BATCH_TEXT);
+    assert.equal(out.decision, undefined);
+    assert.equal(fs.existsSync(path.join(dir, '.claude/codemyrules/test-run-s1.json')), false);
+  } finally { cleanup(dir); }
+});

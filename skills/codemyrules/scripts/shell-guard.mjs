@@ -19,6 +19,8 @@ export async function main(input) {
   if (!r) return 0;
   for (const n of r.notes) console.log(n);
   const notice = [r.installed.length && installerNotice(r.installed), r.undo?.discarded.length && undoNotice(r.undo)].filter(Boolean).join('\n') || null;
+  // failing tests of the background run go in as extra context, never as a block
+  const context = (text) => (text ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: text } } : {});
   if (r.reasons.length || r.findings.length) {
     const what = input.tool_name === 'NotebookEdit' ? 'notebook edit' : 'command';
     const block = r.reasons.length ? changeBlock(what, input.tool_name, r.reasons, r.discardReasons) : {};
@@ -26,10 +28,10 @@ export async function main(input) {
     const systemMessage = [block.toUser, notice].filter(Boolean).join('\n') || undefined;
     // after a failure the tool result is already an error, so the message goes in as extra context
     console.log(JSON.stringify(input.hook_event_name === 'PostToolUseFailure'
-      ? { hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: toAgent }, systemMessage }
-      : { decision: 'block', reason: toAgent, systemMessage }));
-  } else if (notice) {
-    console.log(JSON.stringify({ systemMessage: notice }));
+      ? { ...context([toAgent, r.testContext].filter(Boolean).join('\n')), systemMessage }
+      : { decision: 'block', reason: toAgent, ...context(r.testContext), systemMessage }));
+  } else if (notice || r.testContext) {
+    console.log(JSON.stringify({ ...context(r.testContext), systemMessage: notice ?? undefined }));
   }
   return 0;
 }

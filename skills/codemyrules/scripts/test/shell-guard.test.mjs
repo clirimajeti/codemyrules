@@ -382,3 +382,12 @@ test('a file deleted through the shell is recorded for the end of the turn', (t)
   around(dir, () => fs.rmSync(path.join(dir, 'src/b.ts')));
   assert.equal(turn(dir), 'src/b.ts\n');
 });
+
+test('a finished batch with a failure reaches the agent as context after a command', (t) => {
+  const dir = repo(t);
+  const text = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-run-s1.json'), JSON.stringify({ files: ['src/a.ts'], complete: true, text }));
+  const out = around(dir, () => write(dir, 'src/b.ts', 'z();\n'));
+  assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } });
+  assert.equal(around(dir, () => write(dir, 'src/b.ts', 'w();\n')), null);
+});

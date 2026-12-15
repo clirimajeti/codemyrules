@@ -2,7 +2,7 @@
 // Results are plain data; each harness adapter decides how to hand them to its agent and user.
 import fs from 'node:fs';
 import path from 'node:path';
-import { isCode, isConfigChange, testTurn } from './tests.mjs';
+import { isCode, isConfigChange, noteCodeEdits, stopBatch, takeBatchResult, testTurn } from './tests.mjs';
 import { BUDGET_MS, FOOTER, TURN_TIMEOUT_SEC, changedLines, existedAt, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
 
 const firstLine = (e) => e.message.split('\n')[0];
@@ -30,16 +30,29 @@ function projectFindings({ extensions, findings }, edited) {
   return findings.filter((f) => f.severity === 'error' && mineFile(f));
 }
 
+// After an edit or a shell command: the failures of a finished background batch (once), then the code files counted for the next.
+// Returns the failures' text for the agent, as context (never a block), or null.
+export function batchStep(cwd, sessionId, files, info) {
+  let text = null;
+  try {
+    text = takeBatchResult(cwd, sessionId);
+    noteCodeEdits(cwd, sessionId, files);
+  } catch (e) { info.push(`codemyrules: the background test run failed (${firstLine(e)})`); }
+  return text;
+}
+
 // After an edit: fast linters on the file, errors on changed lines only.
-// info: setup problems to show quietly; notes: linter failures; findings: errors that should go back to the agent.
+// info: setup problems to show quietly; notes: linter failures; findings: errors that should go back to the agent;
+// testContext: failures of a finished background test run, for the agent as context.
 export function lintEdited(cwd, sessionId, filePath) {
-  const result = { info: [], notes: [], findings: [] };
+  const result = { info: [], notes: [], findings: [], testContext: null };
   const rel = path.relative(cwd, realPath(path.resolve(cwd, filePath)));
   if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return result;
   // record before anything below can return
   try { recordEdited(cwd, sessionId, [rel.split(path.sep).join('/')]); } catch (e) {
     result.info.push(`codemyrules: could not record the edited file (${firstLine(e)})`);
   }
+  result.testContext = batchStep(cwd, sessionId, [rel.split(path.sep).join('/')], result.info);
   return lintFast(cwd, sessionId, [rel], result);
 }
 
@@ -71,6 +84,8 @@ const TEST_BUDGET_MAX_SEC = TURN_TIMEOUT_SEC - BUDGET_MS.turn / 1000 - 20;
 // sentBack: the harness says a stop hook sent this turn back (Claude Code's stop_hook_active). It counts as our retry only
 // together with our own mark: another hook (a notes or test check) also sets it, and that is no reason to only report.
 export function lintTurn(cwd, sessionId, sentBack) {
+  // the turn's own run covers the batch's files
+  try { stopBatch(cwd, sessionId); } catch { /* a batch left running only writes a result file */ }
   const tf = turnFile(cwd, sessionId);
   const mark = turnRetryFile(cwd, sessionId);
   const retried = !!sentBack && fs.existsSync(mark);

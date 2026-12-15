@@ -90,10 +90,12 @@ export default {
         if (r?.reasons.length) say.push(changeBlock('command', 'shell', r.reasons, r.discardReasons).toAgent);
         if (r?.undo?.discarded.length) say.push(undoNotice(r.undo, true));
         if (r?.findings.length) say.push(formatFindings(r.findings));
+        if (r?.testContext) say.push(r.testContext);
       } else if (e.status === 'completed') {
         for (const f of files.filter((f) => fs.statSync(path.resolve(cwd, f), { throwIfNoEntry: false })?.isFile())) {
-          const { notes, findings } = lintEdited(cwd, e.sessionID, f);
+          const { notes, findings, testContext } = lintEdited(cwd, e.sessionID, f);
           if (findings.length) say.push(...notes, formatFindings(findings));
+          if (testContext) say.push(testContext);
         }
       }
       if (!say.length) return;

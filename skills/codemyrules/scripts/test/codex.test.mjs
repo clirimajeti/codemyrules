@@ -100,3 +100,15 @@ test('a command that discards uncommitted work tells the user how to restore', (
   const post = hook({ hook_event_name: 'PostToolUse', ...cmd, tool_response: '' });
   assert.match(post.json.systemMessage, /To get them back: codemyrules restore \. [0-9a-f]{6} --discarded --apply/);
 });
+
+// a finished background batch, as tests-batch.mjs leaves it
+const BATCH_TEXT = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+const finishedBatch = (dir, session) => fs.writeFileSync(path.join(dir, `.claude/codemyrules/test-run-${session}.json`), JSON.stringify({ files: ['src/a.ts'], complete: true, text: BATCH_TEXT }));
+
+test('a finished batch with a failure reaches the agent as context', (t) => {
+  const { dir, patch } = setup(t);
+  finishedBatch(dir, 's1');
+  const r = patch('src/a.ts', 5);
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(r.json, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: BATCH_TEXT } });
+});

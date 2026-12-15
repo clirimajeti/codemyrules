@@ -61,7 +61,7 @@ export async function main(input, event) {
     tell([...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
     const block = r.reasons.length ? changeBlock('command', tool, r.reasons, r.discardReasons) : {};
     if (block.toUser) tell([block.toUser]);
-    const toAgent = [block.toAgent, r.undo?.discarded.length && undoNotice(r.undo, true), r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const toAgent = [block.toAgent, r.undo?.discarded.length && undoNotice(r.undo, true), r.findings.length && formatFindings(r.findings), r.testContext].filter(Boolean).join('\n');
     if (toAgent) out({ additionalContext: toAgent });
     return 0;
   }
@@ -76,9 +76,10 @@ export async function main(input, event) {
     return 0;
   }
   if (event !== 'postToolUse') return 0;
-  const { info, notes, findings } = lintEdited(cwd, session, edit.file);
+  const { info, notes, findings, testContext } = lintEdited(cwd, session, edit.file);
   tell([...info, ...notes]);
-  if (findings.length) out({ additionalContext: formatFindings(findings) });
+  const toAgent = [findings.length && formatFindings(findings), testContext].filter(Boolean).join('\n');
+  if (toAgent) out({ additionalContext: toAgent });
   return 0;
 }
 

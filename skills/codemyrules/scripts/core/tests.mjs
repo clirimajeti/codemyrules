@@ -1,7 +1,8 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { CONFIG_DIR, headCommit, isSecretFile, readLoopConfig } from './lib.mjs';
 
 export const CODE_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
@@ -45,6 +46,10 @@ export function runnerArgs(entry, { files = null, outFile, test = null }) {
   return [...args, ...(entry.args ?? [])];
 }
 
+// ownGroup: each runner leads a process group of its own (POSIX). The background batch turns it off, so its runners stay
+// in the batch's group and stopBatch kills them with it.
+export const runners = { ownGroup: process.platform !== 'win32' };
+
 // runs one entry; report is the parsed JSON report or null, startError the runner's last output when it died without one
 export function runEntry(cwd, entry, opts, budgetMs) {
   const started = Date.now();
@@ -55,7 +60,7 @@ export function runEntry(cwd, entry, opts, budgetMs) {
   try {
     // on POSIX the runner leads a process group of its own: a timeout kills only the runner, so the group is killed after it,
     // with the workers the runner started (on Windows they can outlive a timeout)
-    const group = process.platform !== 'win32';
+    const group = runners.ownGroup;
     const r = spawnSync(process.execPath, [js, ...runnerArgs(entry, { ...opts, outFile })], {
       cwd: path.resolve(cwd, entry.cwd ?? '.'), encoding: 'utf8', timeout: budgetMs, maxBuffer: 64 * 1024 * 1024, detached: group,
     });
@@ -208,4 +213,72 @@ export function testTurn(cwd, files, deleted, budgetMs) {
     result.text = formatTestFailures(result.failures, command) + moved;
   }
   return result;
+}
+
+// The background batch: every 5 code edits a related run starts detached from the hook (tests-batch.mjs), at most one per session.
+// test-batch-<session>.json: { files, count, pid }, the code files and edits since the last batch and the batch's pid.
+// test-run-<session>.json: { files } while the batch runs, then { files, complete: true, text }.
+const BATCH_EDITS = 5;
+const BATCH_SCRIPT = fileURLToPath(new URL('../tests-batch.mjs', import.meta.url));
+const sessionFile = (cwd, sessionId, kind) => path.join(cwd, CONFIG_DIR, `${kind}-${String(sessionId || 'default').replace(/[^\w-]/g, '_')}.json`);
+export const batchFile = (cwd, sessionId) => sessionFile(cwd, sessionId, 'test-batch');
+export const runFile = (cwd, sessionId) => sessionFile(cwd, sessionId, 'test-run');
+const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
+
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// the pid of the batch that still runs, or null; a finished batch has written a complete result, so a reused pid is not taken for it
+function runningBatch(cwd, sessionId) {
+  const pid = readJson(batchFile(cwd, sessionId))?.pid;
+  const run = readJson(runFile(cwd, sessionId));
+  return Number.isInteger(pid) && run && !run.complete && alive(pid) ? pid : null;
+}
+
+// After an edit or a shell command: counts the code files; the 5th since the last batch starts the next one, unless one runs.
+// ponytail: read-modify-write without a lock; two hooks at the same moment can lose a count or, rarely, start two batches
+export function noteCodeEdits(cwd, sessionId, files) {
+  const code = files.filter(isCode);
+  if (!code.length) return;
+  // an unreadable loop.json is reported by the linters' step
+  try { if (!readLoopConfig(cwd).tests.length) return; } catch { return; }
+  const file = batchFile(cwd, sessionId);
+  const state = readJson(file) ?? {};
+  const next = { files: [...new Set([...(state.files ?? []), ...code])], count: (state.count ?? 0) + code.length };
+  if (state.pid) next.pid = state.pid;
+  if (next.count >= BATCH_EDITS && !runningBatch(cwd, sessionId)) {
+    writeAtomic(runFile(cwd, sessionId), { files: next.files });
+    const child = spawn(process.execPath, [BATCH_SCRIPT, cwd, String(sessionId || 'default')], { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+    child.on('error', () => { /* no batch: the end of the turn runs the tests anyway */ });
+    child.unref();
+    Object.assign(next, { files: [], count: 0, pid: child.pid });
+  }
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(next));
+}
+
+// a reader never sees a half-written file
+export function writeAtomic(file, data) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(data));
+  fs.renameSync(tmp, file);
+}
+
+// the failures of a finished batch, once: the result file is deleted; null when it has none or is not done
+export function takeBatchResult(cwd, sessionId) {
+  const file = runFile(cwd, sessionId);
+  const run = readJson(file);
+  if (!run?.complete) return null;
+  fs.rmSync(file, { force: true });
+  return typeof run.text === 'string' && run.text ? run.text : null;
+}
+
+// End of turn: the turn's own run covers every file, so a running batch, its result and the count are dropped
+export function stopBatch(cwd, sessionId) {
+  const pid = runningBatch(cwd, sessionId);
+  if (pid) {
+    // the batch leads a process group (detached) with its runners and their workers in it
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+    else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
+  }
+  for (const f of [runFile(cwd, sessionId), batchFile(cwd, sessionId)]) fs.rmSync(f, { force: true });
 }

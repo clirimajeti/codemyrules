@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { contentReason, logAsk, protectReason } from './checks.mjs';
 import { CONFIG_DIR, HARNESS_FILES, cleanHashes, committedFiles, dirtyFiles, hashFiles, headCommit, indexEntries, isSecretFile, matchesPattern, readBlob, readLoopConfig, statKey, treeEntries } from './lib.mjs';
-import { lintFast, recordEdited } from './loop.mjs';
+import { batchStep, lintFast, recordEdited } from './loop.mjs';
 import { projectKey, stateDir, writeRecord } from './undo.mjs';
 
 // Snapshots live in the work tree's git folder (stateDir), so a command that deletes the setup folder
@@ -197,7 +197,8 @@ function undoRecord(cwd, snap, { changed, current, committed, headAfter, install
   };
 }
 
-// after the tool runs; null without a snapshot, else { reasons, discardReasons, notes, installed, findings, undo }.
+// after the tool runs; null without a snapshot, else { reasons, discardReasons, notes, installed, findings, undo, testContext }.
+// testContext: failures of a finished background test run, for the agent as context (never a block), or null.
 // The changed files are recorded for the end-of-turn check and get the fast linters now, like an Edit would.
 // command: the shell command; when it runs the codemyrules installer, its changes to the setup are listed in `installed`
 // for the user instead of sending the agent back, and every other changed file is still checked.
@@ -217,6 +218,7 @@ export function checkChanges(cwd, id, sessionId, command) {
   const notes = [];
   const installed = [];
   let findings = [];
+  let testContext = null;
   let undo = null;
   let settled = false;
   const installer = runsInstaller(command, cwd);
@@ -260,6 +262,7 @@ export function checkChanges(cwd, id, sessionId, command) {
     try { recordEdited(cwd, sessionId, turn); } catch (e) {
       notes.push(`codemyrules: could not record the changed files (${firstLine(e)})`);
     }
+    testContext = batchStep(cwd, sessionId, code, notes);
     const lint = lintFast(cwd, sessionId, code);
     notes.push(...lint.info, ...lint.notes);
     findings = lint.findings;
@@ -281,7 +284,7 @@ export function checkChanges(cwd, id, sessionId, command) {
     drop();
   }
   logAsk(cwd, reasons, 'shell');
-  return { reasons, discardReasons, notes, installed, findings, undo };
+  return { reasons, discardReasons, notes, installed, findings, undo, testContext };
 }
 
 // the user-facing line for setup files the installer changed

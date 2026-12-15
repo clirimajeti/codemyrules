@@ -60,7 +60,7 @@ export default function codemyrules(pi) {
       if (!r) return;
       say(ctx, [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
       if (r.undo?.discarded.length) say(ctx, [undoNotice(r.undo)], 'warning');
-      if (!r.reasons.length && !r.findings.length) return;
+      if (!r.reasons.length && !r.findings.length && !r.testContext) return;
       const toAgent = [];
       if (r.reasons.length) {
         const block = changeBlock('command', 'bash', r.reasons, r.discardReasons);
@@ -68,15 +68,18 @@ export default function codemyrules(pi) {
         toAgent.push(block.toAgent);
       }
       if (r.findings.length) toAgent.push(formatFindings(r.findings));
+      if (r.testContext) toAgent.push(r.testContext);
       return { content: [...(event.content ?? []), text(toAgent.join('\n'))] };
     }
     if (event.isError) return;
     const edit = toEdit(event.toolName, event.input);
     if (!edit) return;
-    const { info, notes, findings } = lintEdited(cwd, session(ctx), edit.file);
+    const { info, notes, findings, testContext } = lintEdited(cwd, session(ctx), edit.file);
     say(ctx, info);
-    if (!findings.length) return void say(ctx, notes);
-    return { content: [...(event.content ?? []), text([...notes, formatFindings(findings)].join('\n'))] };
+    if (!findings.length) say(ctx, notes);
+    const toAgent = [...(findings.length ? [...notes, formatFindings(findings)] : []), ...(testContext ? [testContext] : [])];
+    if (!toAgent.length) return;
+    return { content: [...(event.content ?? []), text(toAgent.join('\n'))] };
   });
 
   // the weekly summary, only where pi can show it: a notice goes to the user, not to the agent

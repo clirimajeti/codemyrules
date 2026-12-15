@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLoopConfig } from '../install.mjs';
 import { readLoopConfig } from '../core/lib.mjs';
-import { failureKey, formatTestFailures, knownFailures, newFailures, parseReport, runEntry, runnerArgs, runnerEntry, testTurn } from '../core/tests.mjs';
+import { failureKey, formatTestFailures, knownFailures, newFailures, noteCodeEdits, parseReport, runEntry, runnerArgs, runnerEntry, takeBatchResult, testTurn } from '../core/tests.mjs';
+import { lintEdited, lintTurn } from '../core/loop.mjs';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-runner.mjs');
 
@@ -296,4 +297,100 @@ test('runEntry stops the runner and the processes it started', { skip: process.p
   const pid = Number(fs.readFileSync(pidFile, 'utf8'));
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+});
+
+// the background batch: a related run every 5 code edits, its result handed to the next edit or shell hook
+const batchState = (dir, session) => { try { return JSON.parse(fs.readFileSync(path.join(dir, `.claude/codemyrules/test-batch-${session}.json`), 'utf8')); } catch { return null; } };
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+// kills a batch this test started, whatever the test left behind
+function killBatchAfter(t, dir, session) {
+  t.after(() => {
+    const pid = batchState(dir, session)?.pid;
+    if (pid) try { process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL'); } catch { /* gone */ }
+  });
+}
+async function until(fn, ms = 10000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  return fn();
+}
+const runFile = (dir, session) => path.join(dir, `.claude/codemyrules/test-run-${session}.json`);
+const complete = (dir, session) => { try { return JSON.parse(fs.readFileSync(runFile(dir, session), 'utf8')).complete; } catch { return false; } };
+
+test('the 5th code edit starts one batch, and its failures reach the next edit once', async (t) => {
+  // lintEdited resolves symlinks (macOS /var)
+  const dir = fs.realpathSync(project(t));
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { report: { testResults: [{ name: `${dir}/src/sum.test.ts`, status: 'failed', assertionResults: [{ status: 'failed', fullName: 'sum adds two', failureMessages: ['expected 3'] }] }] } });
+  for (let i = 0; i < 4; i++) {
+    assert.equal(lintEdited(dir, 's1', `src/f${i}.ts`).testContext, null);
+    assert.equal(batchState(dir, 's1').pid, undefined);
+  }
+  lintEdited(dir, 's1', 'src/f4.ts');
+  assert.deepEqual(batchState(dir, 's1'), { files: [], count: 0, pid: batchState(dir, 's1').pid });
+  assert.ok(await until(() => complete(dir, 's1')), 'the batch wrote no result');
+  const related = calls(log)[0];
+  assert.equal(related[0], 'related');
+  assert.deepEqual(related.filter((a) => a.endsWith('.ts')), [0, 1, 2, 3, 4].map((i) => path.join(dir, `src/f${i}.ts`)));
+  const r = lintEdited(dir, 's1', 'README.md');
+  assert.match(r.testContext, /^codemyrules: tests related to this turn's changes fail:\nsrc\/sum\.test\.ts > sum adds two/);
+  assert.deepEqual(r.findings, []);
+  assert.equal(lintEdited(dir, 's1', 'README.md').testContext, null);
+  assert.equal(takeBatchResult(dir, 's1'), null);
+});
+
+test('non-code edits do not count', (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  scenario(dir, { report: { testResults: [] } });
+  for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['README.md', 'app.py', '.env.ts']);
+  assert.equal(batchState(dir, 's1'), null);
+  for (let i = 0; i < 4; i++) noteCodeEdits(dir, 's1', ['src/a.ts', 'README.md']);
+  assert.deepEqual(batchState(dir, 's1'), { files: ['src/a.ts'], count: 4 });
+  // no tests key: nothing is counted
+  const other = project(t);
+  for (let i = 0; i < 5; i++) noteCodeEdits(other, 's1', ['src/a.ts']);
+  assert.equal(batchState(other, 's1'), null);
+});
+
+test('a running batch is not started twice', async (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { sleepMs: 2000, report: { testResults: [] } });
+  for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['src/a.ts']);
+  const { pid } = batchState(dir, 's1');
+  assert.ok(alive(pid));
+  for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['src/b.ts']);
+  assert.deepEqual(batchState(dir, 's1'), { files: ['src/b.ts'], count: 5, pid });
+  assert.ok(await until(() => complete(dir, 's1')), 'the batch wrote no result');
+  assert.equal(calls(log).length, 1);
+  assert.equal(takeBatchResult(dir, 's1'), null);
+  // done: the next code edit starts the next batch, with the files noted meanwhile
+  noteCodeEdits(dir, 's1', ['src/c.ts']);
+  assert.notEqual(batchState(dir, 's1').pid, pid);
+  assert.ok(await until(() => calls(log).length === 2));
+  assert.deepEqual(calls(log)[1].filter((a) => a.endsWith('.ts')), [path.join(dir, 'src/b.ts'), path.join(dir, 'src/c.ts')]);
+});
+
+test('lintTurn stops a running batch', async (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const worker = path.join(dir, 'worker.pid');
+  scenario(dir, { sleepMs: 10000, childPidFile: worker });
+  for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['src/a.ts']);
+  const { pid } = batchState(dir, 's1');
+  assert.ok(await until(() => fs.existsSync(worker) && fs.readFileSync(worker, 'utf8')), 'the runner did not start');
+  lintTurn(dir, 's1', false);
+  assert.ok(await until(() => !alive(pid), 3000), 'the batch still runs');
+  if (process.platform !== 'win32') assert.ok(await until(() => !alive(Number(fs.readFileSync(worker, 'utf8'))), 3000), 'the runner worker still runs');
+  assert.equal(fs.existsSync(runFile(dir, 's1')), false);
+  assert.equal(batchState(dir, 's1'), null);
 });
