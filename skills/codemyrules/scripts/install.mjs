@@ -305,7 +305,7 @@ function validateTests(tests, projectDir) {
     else {
       const abs = path.resolve(projectDir, e.cwd);
       const rel = path.relative(projectDir, abs);
-      if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) errs.push(`${at}.cwd "${e.cwd}" is not a folder in the project`);
+      if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) errs.push(`${at}.cwd "${e.cwd}" is not a folder in the project`);
     }
     if (e.args !== undefined && !isStrList(e.args)) errs.push(`${at}.args must be a list of strings`);
     if (e.budgetSec !== undefined && !(typeof e.budgetSec === 'number' && e.budgetSec > 0)) errs.push(`${at}.budgetSec must be a positive number`);
@@ -315,7 +315,7 @@ function validateTests(tests, projectDir) {
 
 export function validateLoopConfig(cfg, projectDir, { platform = process.platform, env = process.env } = {}) {
   const errs = [];
-  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters" and "protect"'];
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters", "protect" and "tests"'];
   for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary', 'tests'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect", "weeklySummary" and "tests")`);
   if (cfg.weeklySummary !== undefined && typeof cfg.weeklySummary !== 'boolean') errs.push('weeklySummary must be true or false');
   if (cfg.protect !== undefined && !isStrList(cfg.protect)) errs.push('protect must be a list of path patterns (strings)');

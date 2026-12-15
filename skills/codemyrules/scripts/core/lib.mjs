@@ -415,7 +415,10 @@ export function readLoopConfig(cwd) {
       && (l.exclude === undefined || (Array.isArray(l.exclude) && l.exclude.every((p) => typeof p === 'string')))),
     protect: list(raw?.protect).filter((p) => typeof p === 'string'),
     weeklySummary: raw?.weeklySummary !== false,
-    tests: list(raw?.tests).filter((e) => e && typeof e === 'object' && ['vitest', 'jest'].includes(e.runner) && typeof e.cwd === 'string' && e.cwd),
+    tests: list(raw?.tests).filter((e) => e && typeof e === 'object' && ['vitest', 'jest'].includes(e.runner) && typeof e.cwd === 'string' && e.cwd
+      && !path.isAbsolute(e.cwd) && !/^\.\.(?:[\\/]|$)/.test(path.normalize(e.cwd))
+      && (e.args === undefined || (Array.isArray(e.args) && e.args.every((a) => typeof a === 'string')))
+      && (e.budgetSec === undefined || (typeof e.budgetSec === 'number' && e.budgetSec > 0))),
   };
 }
 

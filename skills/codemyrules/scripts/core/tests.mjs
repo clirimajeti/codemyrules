@@ -27,12 +27,15 @@ export function runnerEntry(cwd, entry) {
 }
 
 // the arguments after the runner's JS entry: related files, the whole suite (files null), or one test (test)
+// -t is a regular expression matched against the full test name (suite names and test name joined by spaces)
+const exactName = (name) => `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+
 export function runnerArgs(entry, { files = null, outFile, test = null }) {
   const vitest = entry.runner === 'vitest';
   const out = `--outputFile=${outFile}`;
   let args;
   if (test) {
-    args = vitest ? ['run', test.file, '-t', test.name, '--reporter=json', out] : [test.file, '-t', test.name, '--passWithNoTests', '--json', out];
+    args = vitest ? ['run', test.file, '-t', exactName(test.name), '--reporter=json', out] : [test.file, '-t', exactName(test.name), '--passWithNoTests', '--json', out];
   } else if (files) {
     args = vitest ? ['related', ...files, '--run', '--reporter=json', out] : ['--findRelatedTests', ...files, '--passWithNoTests', '--json', out];
   } else {

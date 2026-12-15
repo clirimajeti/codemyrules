@@ -56,7 +56,7 @@ test('runnerArgs builds the related, whole-suite and re-run commands', () => {
   assert.deepEqual(runnerArgs(v, { outFile: '/t/o.json' }).slice(0, 2), ['run', '--reporter=json']);
   const rerun = runnerArgs(v, { outFile: '/t/o.json', test: { file: 'src/a.test.ts', name: 'adds two' } });
   assert.ok(rerun.includes('src/a.test.ts'));
-  assert.deepEqual(rerun.slice(rerun.indexOf('-t'), rerun.indexOf('-t') + 2), ['-t', 'adds two']);
+  assert.deepEqual(rerun.slice(rerun.indexOf('-t'), rerun.indexOf('-t') + 2), ['-t', '^adds two$']);
   const jrerun = runnerArgs(j, { outFile: '/t/o.json', test: { file: 'src/a.test.ts', name: 'adds two' } });
   assert.ok(jrerun.includes('--passWithNoTests') && jrerun.includes('src/a.test.ts'));
   assert.deepEqual(runnerArgs({ ...v, args: ['--bail'] }, { files: ['a.ts'], outFile: '/t/o.json' }).slice(-1), ['--bail']);
@@ -97,4 +97,19 @@ test('runnerEntry finds the runner above the entry cwd', (t) => {
   const dir = project(t);
   fs.mkdirSync(path.join(dir, 'packages/app'), { recursive: true });
   assert.equal(runnerEntry(dir, { runner: 'vitest', cwd: 'packages/app' }), path.join(dir, 'node_modules/vitest/vitest.mjs'));
+});
+
+test('runnerArgs escapes regex characters in a re-run test name', () => {
+  const a = runnerArgs({ runner: 'jest', cwd: '.' }, { outFile: '/t/o.json', test: { file: 'a.test.ts', name: 'f(x) [1].y' } });
+  assert.equal(a[a.indexOf('-t') + 1], '^f\\(x\\) \\[1\\]\\.y$');
+});
+
+test('readLoopConfig drops tests entries with bad args, budgetSec or a cwd outside the project', (t) => {
+  const dir = project(t, { vitest: false });
+  fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
+  const good = { runner: 'vitest', cwd: 'app', args: ['--bail'], budgetSec: 30 };
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), JSON.stringify({ tests: [good,
+    { runner: 'vitest', cwd: '.', args: 'x' }, { runner: 'vitest', cwd: '.', budgetSec: 0 }, { runner: 'vitest', cwd: '.', budgetSec: '9' },
+    { runner: 'vitest', cwd: '../x' }, { runner: 'vitest', cwd: '/tmp' }, { runner: 'vitest', cwd: 'a/../../x' }, { runner: 'vitest', cwd: '..foo' }] }));
+  assert.deepEqual(readLoopConfig(dir).tests, [good, { runner: 'vitest', cwd: '..foo' }]);
 });
