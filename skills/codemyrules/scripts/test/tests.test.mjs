@@ -458,3 +458,71 @@ test('a result that waits to be taken is not overwritten by the next batch, and 
   assert.deepEqual(fs.readdirSync(path.join(dir, '.claude/codemyrules')).filter((f) => f.startsWith('test-run')), []);
   assert.deepEqual(calls(log), []);
 });
+
+// ---- codemyrules tests detect | record ----
+import { spawnSync } from 'node:child_process';
+const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'cli.mjs');
+const cmr = (args) => spawnSync(process.execPath, [CLI, 'tests', ...args], { encoding: 'utf8', env: process.env });
+const write = (dir, rel, text = '') => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), text); };
+const pkg = (dev) => JSON.stringify({ devDependencies: dev });
+const fakeRunner = (dir, rel) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.copyFileSync(FAKE, path.join(dir, rel)); };
+
+test('detect finds one entry per package and a root entry for projects configs', (t) => {
+  const dir = project(t, { vitest: false });
+  write(dir, 'packages/a/package.json', pkg({ vitest: '1' }));
+  write(dir, 'packages/b/package.json', pkg({ jest: '29' }));
+  write(dir, 'packages/c/package.json', '{}');
+  write(dir, 'packages/c/vitest.config.ts', 'export default {}');
+  write(dir, 'node_modules/x/package.json', pkg({ vitest: '1' }));
+  fakeRunner(dir, 'node_modules/vitest/vitest.mjs');
+  fakeRunner(dir, 'node_modules/jest/bin/jest.js');
+  const r = cmr(['detect', dir]);
+  assert.equal(r.status, 0, r.stderr);
+  for (const cwd of ['packages/a', 'packages/b', 'packages/c']) assert.ok(r.stdout.includes(`"cwd": "${cwd}"`), r.stdout);
+  assert.ok(!r.stdout.includes('node_modules/x'));
+  assert.ok(r.stdout.includes('"runner": "jest"'));
+
+  const mono = project(t);
+  write(mono, 'package.json', pkg({ vitest: '1' }));
+  write(mono, 'vitest.workspace.ts', 'export default ["packages/*"]');
+  write(mono, 'packages/a/package.json', pkg({ vitest: '1' }));
+  const m = cmr(['detect', mono]);
+  assert.equal(m.status, 0, m.stderr);
+  assert.equal((m.stdout.match(/"cwd"/g) ?? []).length, 1, m.stdout);
+  assert.ok(m.stdout.includes('"cwd": "."'));
+});
+
+test('detect skips a package whose runner is not installed, and says so', (t) => {
+  const dir = project(t, { vitest: false });
+  write(dir, 'web/package.json', pkg({ vitest: '1' }));
+  const r = cmr(['detect', dir]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /skipped.*not installed.*web/s);
+  assert.ok(!r.stdout.includes('"cwd": "web"'));
+});
+
+test('detect --apply writes tests and records known failures', (t) => {
+  const dir = project(t);
+  write(dir, 'package.json', pkg({ vitest: '1' }));
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({ linters: [] }));
+  spawnSync('git', ['init', '-q'], { cwd: dir });
+  spawnSync('git', ['-c', 'user.email=a@b.c', '-c', 'user.name=n', 'commit', '-q', '--allow-empty', '-m', 'x'], { cwd: dir });
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+  scenario(dir, { report: { testResults: [{ name: path.join(dir, 'a.test.ts'), status: 'failed', assertionResults: [{ status: 'failed', fullName: 'adds', failureMessages: ['boom'] }] }] } });
+  const r = cmr(['detect', dir, '--apply']);
+  delete process.env.FAKE_RUNNER_SCENARIO; delete process.env.FAKE_RUNNER_LOG;
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  const loop = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/loop.json'), 'utf8'));
+  assert.deepEqual(loop.tests, [{ runner: 'vitest', cwd: '.' }]);
+  assert.deepEqual(loop.linters, []);
+  const known = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/known-test-failures.json'), 'utf8'));
+  assert.deepEqual(known, { commit: head, failures: [{ cwd: '.', file: 'a.test.ts', name: 'adds' }] });
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.claude/codemyrules')).filter((f) => f.endsWith('.tmp')), []);
+});
+
+test('tests record exits 1 without a loop.json tests entry, 2 on bad usage', (t) => {
+  const dir = project(t);
+  assert.equal(cmr(['record', dir]).status, 1);
+  assert.equal(cmr(['nope', dir]).status, 2);
+  assert.equal(cmr(['detect']).status, 2);
+});

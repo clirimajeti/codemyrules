@@ -253,6 +253,11 @@ With nobody to answer, do not install, and put the plan in the report.
 
 Done when the loop is installed or declined.
 
+Tests: when the loop was installed in a JS or TS project, run `codemyrules tests detect .` in the project and show the entries and the skipped folders in the same question.
+On a yes, run `codemyrules tests detect . --apply`.
+It writes `tests` into `loop.json` and records the tests that fail today, so the loop does not report them.
+Details: `references/feedback-loop.md`, section Tests.
+
 ## 6. Baseline
 
 Only when the loop was installed: write the open hits per rule from step 4 to a temporary JSON file, `{"local/gen-no-direct-fetch": 4, "gen-no-clock-in-domain": 0}`, and run:
