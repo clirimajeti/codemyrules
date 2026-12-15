@@ -147,8 +147,9 @@ export function newFailures(cwd, entry, failures, budgetMs) {
   return { failures: kept, flaky, knownMoved: known.commit !== null && known.commit !== headCommit(cwd) };
 }
 
-export function formatTestFailures(failures, command) {
-  const lines = ["codemyrules: tests related to this turn's changes fail:"];
+// what: the changes the tests are related to, as the header names them
+export function formatTestFailures(failures, command, what = "this turn's changes") {
+  const lines = [`codemyrules: tests related to ${what} fail:`];
   for (const f of failures.slice(0, 10)) {
     lines.push(f.name ? `${f.file} > ${f.name}` : f.file);
     for (const l of f.message.split('\n').slice(0, 5)) lines.push(`  ${l}`);
@@ -178,7 +179,8 @@ export function entryCommand(cwd, entry, files) {
 // changed a runner config, a package.json or a tsconfig, or deleted a JS/TS file (the related modes cannot see those edges).
 // files: the changed files that exist; deleted: the turn's files that are gone; budgetMs: one budget for all runs and re-runs.
 // failures: the new, non-flaky ones; text: their report for the agent, or null; notes: timeouts, start errors, flaky tests.
-export function testTurn(cwd, files, deleted, budgetMs) {
+// what: the header's name for the changes (the background batch says "your recent changes")
+export function testTurn(cwd, files, deleted, budgetMs, what = undefined) {
   const result = { failures: [], notes: [], text: null };
   const entries = readLoopConfig(cwd).tests;
   const code = files.filter(isCode);
@@ -210,15 +212,18 @@ export function testTurn(cwd, files, deleted, budgetMs) {
     const command = commands.length > 1 ? commands.map((c) => `(${c})`).join('; ') : commands[0];
     // only with new failures: after a pull or a branch switch they can be failures of others that the known list misses
     const moved = knownMoved ? `\ncodemyrules: the known test failures were recorded at ${knownFailures(cwd).commit.slice(0, 7)}; record them again with: codemyrules tests record .` : '';
-    result.text = formatTestFailures(result.failures, command) + moved;
+    result.text = formatTestFailures(result.failures, command, what) + moved;
   }
   return result;
 }
 
 // The background batch: every 5 code edits a related run starts detached from the hook (tests-batch.mjs), at most one per session.
-// test-batch-<session>.json: { files, count, pid }, the code files and edits since the last batch and the batch's pid.
-// test-run-<session>.json: { files } while the batch runs, then { files, complete: true, text }.
+// test-batch-<session>.json: { files, count, pid, started }, the code files and edits since the last batch, and the last batch.
+// test-run-<session>.json: { files, started } while the batch runs, then { files, started, complete: true, text } until taken.
 const BATCH_EDITS = 5;
+// the batch's own budget is 300 s; a run file older than this belongs to a batch that died (a reboot, the OOM killer)
+const BATCH_STALE_MS = 360 * 1000;
+const LOCK_STALE_MS = 5000;
 const BATCH_SCRIPT = fileURLToPath(new URL('../tests-batch.mjs', import.meta.url));
 const sessionFile = (cwd, sessionId, kind) => path.join(cwd, CONFIG_DIR, `${kind}-${String(sessionId || 'default').replace(/[^\w-]/g, '_')}.json`);
 export const batchFile = (cwd, sessionId) => sessionFile(cwd, sessionId, 'test-batch');
@@ -226,33 +231,62 @@ export const runFile = (cwd, sessionId) => sessionFile(cwd, sessionId, 'test-run
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; } };
 
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-// the pid of the batch that still runs, or null; a finished batch has written a complete result, so a reused pid is not taken for it
-function runningBatch(cwd, sessionId) {
-  const pid = readJson(batchFile(cwd, sessionId))?.pid;
-  const run = readJson(runFile(cwd, sessionId));
-  return Number.isInteger(pid) && run && !run.complete && alive(pid) ? pid : null;
+
+// 'result': a finished batch's result waits to be taken; 'running': the batch runs (its pid); null: neither.
+// A batch counts as running only while its run file is young and holds the start time the state holds, so the pid of a batch
+// that died without a result is never taken for it after the system reused that pid (and never killed).
+function batchStatus(cwd, sessionId) {
+  const rf = runFile(cwd, sessionId);
+  const run = readJson(rf);
+  if (run?.complete) return { status: 'result' };
+  const { pid, started } = readJson(batchFile(cwd, sessionId)) ?? {};
+  const mtime = fs.statSync(rf, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  const young = (t) => Date.now() - t < BATCH_STALE_MS;
+  if (run && Number.isInteger(pid) && run.started === started && young(started) && young(mtime) && alive(pid)) return { status: 'running', pid };
+  return { status: null };
 }
 
-// After an edit or a shell command: counts the code files; the 5th since the last batch starts the next one, unless one runs.
-// ponytail: read-modify-write without a lock; two hooks at the same moment can lose a count or, rarely, start two batches
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+// runs fn while holding the session's lock file; a lock older than LOCK_STALE_MS was left by a crash.
+// Returns false without running fn when the lock stays taken for a second (the count of this call is lost).
+function withLock(file, fn) {
+  const lock = `${file}.lock`;
+  fs.mkdirSync(path.dirname(lock), { recursive: true });
+  for (let i = 0; i < 100; i++) {
+    let fd;
+    try { fd = fs.openSync(lock, 'wx'); } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true }); } catch { /* released meanwhile */ }
+      pause(10);
+      continue;
+    }
+    try { fn(); } finally { fs.closeSync(fd); fs.rmSync(lock, { force: true }); }
+    return true;
+  }
+  return false;
+}
+
+// After an edit or a shell command: counts the code files; the 5th since the last batch starts the next one,
+// unless a batch runs or its result waits to be taken.
 export function noteCodeEdits(cwd, sessionId, files) {
   const code = files.filter(isCode);
   if (!code.length) return;
   // an unreadable loop.json is reported by the linters' step
   try { if (!readLoopConfig(cwd).tests.length) return; } catch { return; }
   const file = batchFile(cwd, sessionId);
-  const state = readJson(file) ?? {};
-  const next = { files: [...new Set([...(state.files ?? []), ...code])], count: (state.count ?? 0) + code.length };
-  if (state.pid) next.pid = state.pid;
-  if (next.count >= BATCH_EDITS && !runningBatch(cwd, sessionId)) {
-    writeAtomic(runFile(cwd, sessionId), { files: next.files });
-    const child = spawn(process.execPath, [BATCH_SCRIPT, cwd, String(sessionId || 'default')], { cwd, detached: true, stdio: 'ignore', windowsHide: true });
-    child.on('error', () => { /* no batch: the end of the turn runs the tests anyway */ });
-    child.unref();
-    Object.assign(next, { files: [], count: 0, pid: child.pid });
-  }
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.writeFileSync(file, JSON.stringify(next));
+  withLock(file, () => {
+    const state = readJson(file) ?? {};
+    const next = { ...state, files: [...new Set([...(state.files ?? []), ...code])], count: (state.count ?? 0) + code.length };
+    if (next.count >= BATCH_EDITS && !batchStatus(cwd, sessionId).status) {
+      const started = Date.now();
+      writeAtomic(runFile(cwd, sessionId), { files: next.files, started });
+      const child = spawn(process.execPath, [BATCH_SCRIPT, cwd, String(sessionId || 'default')], { cwd, detached: true, stdio: 'ignore', windowsHide: true });
+      child.on('error', () => { /* no batch: the end of the turn runs the tests anyway */ });
+      child.unref();
+      Object.assign(next, { files: [], count: 0, pid: child.pid, started });
+    }
+    writeAtomic(file, next);
+  });
 }
 
 // a reader never sees a half-written file
@@ -263,19 +297,21 @@ export function writeAtomic(file, data) {
   fs.renameSync(tmp, file);
 }
 
-// the failures of a finished batch, once: the result file is deleted; null when it has none or is not done
+// the failures of a finished batch, once: the hook that renames the result file away has it; null when none or not done
 export function takeBatchResult(cwd, sessionId) {
   const file = runFile(cwd, sessionId);
-  const run = readJson(file);
-  if (!run?.complete) return null;
-  fs.rmSync(file, { force: true });
-  return typeof run.text === 'string' && run.text ? run.text : null;
+  if (!readJson(file)?.complete) return null;
+  const taken = `${file}.${process.pid}.${Date.now()}.taken`;
+  try { fs.renameSync(file, taken); } catch { return null; }
+  const run = readJson(taken);
+  fs.rmSync(taken, { force: true });
+  return run?.complete && typeof run.text === 'string' && run.text ? run.text : null;
 }
 
 // End of turn: the turn's own run covers every file, so a running batch, its result and the count are dropped
 export function stopBatch(cwd, sessionId) {
-  const pid = runningBatch(cwd, sessionId);
-  if (pid) {
+  const { status, pid } = batchStatus(cwd, sessionId);
+  if (status === 'running') {
     // the batch leads a process group (detached) with its runners and their workers in it
     if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
     else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }

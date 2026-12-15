@@ -9,12 +9,15 @@ const [cwd, session] = process.argv.slice(2);
 const file = runFile(cwd, session);
 // the runners stay in this process's group, so stopBatch kills them with it
 runners.ownGroup = false;
-let files = [];
+let input = { files: [] };
 let text = null;
 try {
-  ({ files } = JSON.parse(fs.readFileSync(file, 'utf8')));
-  ({ text } = testTurn(cwd, files, [], BUDGET_MS));
+  input = JSON.parse(fs.readFileSync(file, 'utf8'));
+  ({ text } = testTurn(cwd, input.files, [], BUDGET_MS, 'your recent changes'));
 } catch { /* no result: nothing to tell the agent */ }
-writeAtomic(file, { files, complete: true, text });
+// on Windows a reader holding the file open makes the rename fail: one retry, then the result is dropped
+for (let i = 0; i < 2; i++) {
+  try { writeAtomic(file, { ...input, complete: true, text }); break; } catch { await new Promise((r) => setTimeout(r, 200)); }
+}
 // workers a timed-out runner left behind are in this group too
 if (process.platform !== 'win32') try { process.kill(-process.pid, 'SIGKILL'); } catch { /* not a group leader */ }

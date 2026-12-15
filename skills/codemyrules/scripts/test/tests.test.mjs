@@ -6,7 +6,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLoopConfig } from '../install.mjs';
 import { readLoopConfig } from '../core/lib.mjs';
-import { failureKey, formatTestFailures, knownFailures, newFailures, noteCodeEdits, parseReport, runEntry, runnerArgs, runnerEntry, takeBatchResult, testTurn } from '../core/tests.mjs';
+import { failureKey, formatTestFailures, knownFailures, newFailures, noteCodeEdits, parseReport, runEntry, runFile, runnerArgs, runnerEntry, stopBatch, takeBatchResult, testTurn } from '../core/tests.mjs';
+import { spawn } from 'node:child_process';
 import { lintEdited, lintTurn } from '../core/loop.mjs';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-runner.mjs');
@@ -318,7 +319,6 @@ async function until(fn, ms = 10000) {
   }
   return fn();
 }
-const runFile = (dir, session) => path.join(dir, `.claude/codemyrules/test-run-${session}.json`);
 const complete = (dir, session) => { try { return JSON.parse(fs.readFileSync(runFile(dir, session), 'utf8')).complete; } catch { return false; } };
 
 test('the 5th code edit starts one batch, and its failures reach the next edit once', async (t) => {
@@ -332,13 +332,15 @@ test('the 5th code edit starts one batch, and its failures reach the next edit o
     assert.equal(batchState(dir, 's1').pid, undefined);
   }
   lintEdited(dir, 's1', 'src/f4.ts');
-  assert.deepEqual(batchState(dir, 's1'), { files: [], count: 0, pid: batchState(dir, 's1').pid });
+  const state = batchState(dir, 's1');
+  assert.deepEqual(state, { files: [], count: 0, pid: state.pid, started: state.started });
+  assert.ok(Number.isInteger(state.pid) && state.started <= Date.now());
   assert.ok(await until(() => complete(dir, 's1')), 'the batch wrote no result');
   const related = calls(log)[0];
   assert.equal(related[0], 'related');
   assert.deepEqual(related.filter((a) => a.endsWith('.ts')), [0, 1, 2, 3, 4].map((i) => path.join(dir, `src/f${i}.ts`)));
   const r = lintEdited(dir, 's1', 'README.md');
-  assert.match(r.testContext, /^codemyrules: tests related to this turn's changes fail:\nsrc\/sum\.test\.ts > sum adds two/);
+  assert.match(r.testContext, /^codemyrules: tests related to your recent changes fail:\nsrc\/sum\.test\.ts > sum adds two/);
   assert.deepEqual(r.findings, []);
   assert.equal(lintEdited(dir, 's1', 'README.md').testContext, null);
   assert.equal(takeBatchResult(dir, 's1'), null);
@@ -368,7 +370,7 @@ test('a running batch is not started twice', async (t) => {
   const { pid } = batchState(dir, 's1');
   assert.ok(alive(pid));
   for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['src/b.ts']);
-  assert.deepEqual(batchState(dir, 's1'), { files: ['src/b.ts'], count: 5, pid });
+  assert.deepEqual(batchState(dir, 's1'), { files: ['src/b.ts'], count: 5, pid, started: batchState(dir, 's1').started });
   assert.ok(await until(() => complete(dir, 's1')), 'the batch wrote no result');
   assert.equal(calls(log).length, 1);
   assert.equal(takeBatchResult(dir, 's1'), null);
@@ -393,4 +395,66 @@ test('lintTurn stops a running batch', async (t) => {
   if (process.platform !== 'win32') assert.ok(await until(() => !alive(Number(fs.readFileSync(worker, 'utf8'))), 3000), 'the runner worker still runs');
   assert.equal(fs.existsSync(runFile(dir, 's1')), false);
   assert.equal(batchState(dir, 's1'), null);
+});
+
+test('a batch that died without a result is stale: its pid is never killed, and the next edit starts a new batch', async (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { report: { testResults: [] } });
+  // an unrelated process in a group of its own now holds the dead batch's pid
+  const other = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { detached: true, stdio: 'ignore' });
+  t.after(() => { try { process.kill(other.pid, 'SIGKILL'); } catch { /* gone */ } });
+  const old = Date.now() - 400 * 1000;
+  const state = { files: ['src/a.ts'], count: 4, pid: other.pid, started: old };
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify(state));
+  fs.writeFileSync(runFile(dir, 's1'), JSON.stringify({ files: ['src/z.ts'], started: old }));
+  fs.utimesSync(runFile(dir, 's1'), new Date(old), new Date(old));
+  stopBatch(dir, 's1');
+  await new Promise((r) => setTimeout(r, 200));
+  assert.ok(alive(other.pid), 'stopBatch killed a stale pid');
+  // a young run file whose start time is not the state's is not this batch either
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify({ ...state, started: Date.now() - 1000 }));
+  fs.writeFileSync(runFile(dir, 's1'), JSON.stringify({ files: ['src/z.ts'], started: old }));
+  noteCodeEdits(dir, 's1', ['src/b.ts']);
+  assert.notEqual(batchState(dir, 's1').pid, other.pid);
+  assert.ok(await until(() => complete(dir, 's1')), 'no new batch ran');
+  assert.deepEqual(calls(log)[0].filter((a) => a.endsWith('.ts')), [path.join(dir, 'src/a.ts'), path.join(dir, 'src/b.ts')]);
+  assert.ok(alive(other.pid));
+});
+
+test('parallel hooks at the 5th edit start one batch', async (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { sleepMs: 1500, report: { testResults: [] } });
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify({ files: ['src/a.ts'], count: 4 }));
+  const mod = new URL('../core/tests.mjs', import.meta.url).href;
+  const at = Date.now() + 1500;
+  const hooks = Array.from({ length: 6 }, (_, i) => new Promise((resolve) => {
+    const code = `const m = await import(${JSON.stringify(mod)}); while (Date.now() < ${at}); m.noteCodeEdits(${JSON.stringify(dir)}, 's1', ['src/p${i}.ts']);`;
+    spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'ignore' }).on('exit', resolve);
+  }));
+  await Promise.all(hooks);
+  assert.ok(await until(() => complete(dir, 's1')), 'no batch ran');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(calls(log).length, 1);
+  const state = batchState(dir, 's1');
+  assert.equal(state.count, 5);
+  assert.equal(state.files.length, 5);
+});
+
+test('a result that waits to be taken is not overwritten by the next batch, and is taken once', (t) => {
+  const dir = project(t);
+  killBatchAfter(t, dir, 's1');
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { report: { testResults: [] } });
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify({ files: ['src/a.ts'], count: 4 }));
+  fs.writeFileSync(runFile(dir, 's1'), JSON.stringify({ files: ['src/a.ts'], complete: true, text: 'failing' }));
+  noteCodeEdits(dir, 's1', ['src/b.ts']);
+  assert.equal(batchState(dir, 's1').pid, undefined);
+  assert.equal(takeBatchResult(dir, 's1'), 'failing');
+  assert.equal(takeBatchResult(dir, 's1'), null);
+  assert.deepEqual(fs.readdirSync(path.join(dir, '.claude/codemyrules')).filter((f) => f.startsWith('test-run')), []);
+  assert.deepEqual(calls(log), []);
 });

@@ -141,3 +141,16 @@ test('a finished batch with a failure reaches the agent as context', () => {
     assert.equal(fs.existsSync(path.join(dir, '.claude/codemyrules/test-run-s1.json')), false);
   } finally { cleanup(dir); }
 });
+
+test('lint findings and a finished batch together: a block for the findings, the tests as context', () => {
+  const dir = setup('fast');
+  try {
+    finishedBatch(dir, 's1');
+    const r = run(dir, path.join(dir, 'a.ts'), { session_id: 's1' });
+    assert.equal(r.status, 0, r.stderr);
+    const out = JSON.parse(r.stdout);
+    assert.equal(out.decision, 'block');
+    assert.match(out.reason, /a\.ts:2 fake\/rule fake error/);
+    assert.equal(out.hookSpecificOutput.additionalContext, BATCH_TEXT);
+  } finally { cleanup(dir); }
+});

@@ -13,8 +13,9 @@ export async function main(input) {
   const { info, notes, findings, testContext } = lintEdited(cwd, input.session_id, filePath);
   if (testContext) {
     // failing tests of the background run go in as extra context, never as a block; stdout then holds only the JSON
-    process.stderr.write([...info, ...notes].map((l) => `${l}\n`).join(''));
-    const block = findings.length ? { decision: 'block', reason: formatFindings(findings) } : {};
+    // with findings the linter notes go in the reason, as they reached Claude in stderr with exit 2
+    process.stderr.write([...info, ...(findings.length ? [] : notes)].map((l) => `${l}\n`).join(''));
+    const block = findings.length ? { decision: 'block', reason: [...notes, formatFindings(findings)].join('\n') } : {};
     console.log(JSON.stringify({ ...block, hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: testContext } }));
     return 0;
   }

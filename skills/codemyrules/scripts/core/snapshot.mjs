@@ -39,12 +39,13 @@ function setupFiles(cwd) {
 // A snapshot whose tool never finished (the user denied it, the session crashed) and a turn that never
 // reached its end-of-turn check leave their file behind; a day old is long past any real tool call or turn.
 // Undo records are kept for a day too (KEEP_MS), and a .tmp file is a write that never got to its rename.
+// The background test batch's state, result, lock, .tmp and .taken files go the same way.
 const STALE_MS = 24 * 3600 * 1000;
 function sweep(cwd) {
   for (const dir of [path.join(cwd, CONFIG_DIR), stateDir(cwd)].filter(Boolean)) {
     let names = [];
     try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const n of names.filter((f) => /^(?:shell-.*\.json|undo-.*\.json(?:\.tmp)?|turn-.*\.(?:txt|base|retry))$/.test(f))) {
+    for (const n of names.filter((f) => /^(?:shell-.*\.json|undo-.*\.json(?:\.tmp)?|turn-.*\.(?:txt|base|retry)|test-(?:batch|run)-.*\.json(?:\..+)?)$/.test(f))) {
       const p = path.join(dir, n);
       try { if (Date.now() - fs.statSync(p).mtimeMs > STALE_MS) fs.rmSync(p, { force: true }); } catch { /* gone already */ }
     }
