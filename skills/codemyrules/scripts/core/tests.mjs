@@ -124,15 +124,18 @@ export function newFailures(cwd, entry, failures, budgetMs) {
   const known = knownFailures(cwd);
   const kept = [];
   const flaky = [];
+  const deadline = Date.now() + budgetMs;
   for (const f of failures.filter((x) => !known.set.has(failureKey(x)))) {
-    if (!f.name) { kept.push(f); continue; }
+    const left = deadline - Date.now();
+    if (!f.name || left <= 0) { kept.push(f); continue; }
     const file = path.relative(path.resolve(cwd, entry.cwd ?? '.'), path.resolve(cwd, f.file)).split(path.sep).join('/');
-    const r = runEntry(cwd, entry, { test: { file, name: f.name } }, budgetMs);
+    const r = runEntry(cwd, entry, { test: { file, name: f.name } }, left);
     const again = r.report ? parseReport(cwd, entry, r.report) : null;
-    if (again && !again.length) flaky.push(`${f.file} > ${f.name}`);
+    const passed = (r.report?.testResults ?? []).some((file) => (file.assertionResults ?? []).some((a) => a.status === 'passed'));
+    if (again && !again.length && passed) flaky.push(`${f.file} > ${f.name}`);
     else kept.push(f);
   }
-  return { failures: kept, flaky, knownMoved: known.commit !== headCommit(cwd) };
+  return { failures: kept, flaky, knownMoved: known.commit !== null && known.commit !== headCommit(cwd) };
 }
 
 export function formatTestFailures(failures, command) {

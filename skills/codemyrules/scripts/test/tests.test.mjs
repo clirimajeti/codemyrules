@@ -191,3 +191,26 @@ test('the report shows at most 10 failures and the command', () => {
   assert.doesNotMatch(out, /l6/);
   assert.match(out, /src\/a\.ts:3/);
 });
+
+test('re-runs share one deadline and the rest stay failures', (t) => {
+  const dir = project(t);
+  const log = scenario(dir, { sleepMs: 5000 });
+  const started = Date.now();
+  const r = newFailures(dir, ENTRY, [fail('a'), fail('b'), fail('c')], 600);
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}`);
+  assert.equal(r.failures.length, 3);
+  assert.deepEqual(r.flaky, []);
+  assert.ok(fs.readFileSync(log, 'utf8').trim().split('\n').length <= 2);
+});
+
+test('a re-run that matched no test does not make a failure flaky', (t) => {
+  const dir = project(t);
+  scenario(dir, { report: { testResults: [] } });
+  const r = newFailures(dir, ENTRY, [fail('gone')], 10000);
+  assert.equal(r.failures.length, 1);
+  assert.deepEqual(r.flaky, []);
+});
+
+test('knownMoved is false when there is no known list', (t) => {
+  assert.equal(newFailures(project(t), ENTRY, [], 1000).knownMoved, false);
+});
