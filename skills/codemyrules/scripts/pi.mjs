@@ -90,12 +90,12 @@ export default function codemyrules(pi) {
   let retried = false;
   pi.on('agent_before_settle', async (event, ctx) => {
     if (!installed(ctx)) return;
-    const { action, findings, notes } = lintTurn(root(ctx), session(ctx), retried);
+    const { action, notes, text: toAgent } = lintTurn(root(ctx), session(ctx), retried);
     retried = action === 'block';
     if (action === 'block') {
-      const content = [...notes, formatFindings(findings)].join('\n');
+      const content = [...notes, toAgent].join('\n');
       return { entries: [...event.entries, { type: 'custom_message', customType: 'codemyrules', content, display: false }], continue: true };
     }
-    say(ctx, action === 'report' ? [...notes, stillFailing(findings)] : notes, action === 'report' ? 'warning' : 'info');
+    say(ctx, action === 'report' ? [...notes, stillFailing(toAgent)] : notes, action === 'report' ? 'warning' : 'info');
   });
 }

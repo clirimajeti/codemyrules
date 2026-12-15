@@ -105,12 +105,12 @@ export default {
     // as Claude Code's stop_hook_active: the idle right after the one that sent the agent back is let through
     await ctx.session.hook('experimental.idle', async (e) => {
       if (!installed()) return;
-      const { action, findings, notes } = lintTurn(cwd, e.sessionID, retried.has(e.sessionID));
+      const { action, notes, text: toAgent } = lintTurn(cwd, e.sessionID, retried.has(e.sessionID));
       const pending = held.get(e.sessionID) ?? [];
       held.delete(e.sessionID);
       if (action === 'block') retried.add(e.sessionID);
       else retried.delete(e.sessionID);
-      const say = [...pending, ...(action === 'block' ? [...notes, formatFindings(findings)] : [])];
+      const say = [...pending, ...(action === 'block' ? [...notes, toAgent] : [])];
       if (say.length) await ctx.session.synthetic({ sessionID: e.sessionID, text: say.join('\n'), metadata: { source: 'codemyrules' } });
     });
   },

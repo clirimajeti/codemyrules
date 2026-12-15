@@ -376,3 +376,9 @@ test('snapshot entries mark executable files and symbolic links', { skip: proces
   const cache = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/hash-cache.json'), 'utf8'));
   for (const e of Object.values(cache)) assert.deepEqual(Object.keys(e).sort(), ['h', 'k', 't']);
 });
+
+test('a file deleted through the shell is recorded for the end of the turn', (t) => {
+  const dir = repo(t);
+  around(dir, () => fs.rmSync(path.join(dir, 'src/b.ts')));
+  assert.equal(turn(dir), 'src/b.ts\n');
+});

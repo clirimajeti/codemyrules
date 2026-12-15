@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CONFIG_DIR, headCommit } from './lib.mjs';
+import { CONFIG_DIR, headCommit, isSecretFile, readLoopConfig } from './lib.mjs';
 
 export const CODE_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
 
@@ -53,9 +53,13 @@ export function runEntry(cwd, entry, opts, budgetMs) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-tests-'));
   const outFile = path.join(tmp, 'report.json');
   try {
+    // on POSIX the runner leads a process group of its own: a timeout kills only the runner, so the group is killed after it,
+    // with the workers the runner started (on Windows they can outlive a timeout)
+    const group = process.platform !== 'win32';
     const r = spawnSync(process.execPath, [js, ...runnerArgs(entry, { ...opts, outFile })], {
-      cwd: path.resolve(cwd, entry.cwd ?? '.'), encoding: 'utf8', timeout: budgetMs, maxBuffer: 64 * 1024 * 1024,
+      cwd: path.resolve(cwd, entry.cwd ?? '.'), encoding: 'utf8', timeout: budgetMs, maxBuffer: 64 * 1024 * 1024, detached: group,
     });
+    if (group && r.pid) try { process.kill(-r.pid, 'SIGKILL'); } catch { /* the group is gone */ }
     const ms = Date.now() - started;
     const timedOut = r.error?.code === 'ETIMEDOUT';
     let report = null;
@@ -148,4 +152,60 @@ export function formatTestFailures(failures, command) {
   if (failures.length > 10) lines.push(`and ${failures.length - 10} more`);
   lines.push(`Run them all: ${command}`);
   return lines.join('\n');
+}
+
+const isCode = (f) => CODE_EXT.includes(path.extname(f).toLowerCase()) && !isSecretFile(f);
+const quote = (a) => (/^[\w./@:=+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
+
+// the command a person or the agent runs for an entry: related to the files (project-relative), or the whole suite (files null)
+export function entryCommand(cwd, entry, files) {
+  const dir = path.resolve(cwd, entry.cwd ?? '.');
+  const rel = (files ?? []).map((f) => path.relative(dir, path.resolve(cwd, f)).split(path.sep).join('/'));
+  const vitest = entry.runner === 'vitest';
+  const args = files
+    ? (vitest ? ['related', ...rel, '--run'] : ['--findRelatedTests', ...rel, '--passWithNoTests'])
+    : (vitest ? ['run'] : []);
+  const run = ['npx', entry.runner, ...args, ...(entry.args ?? [])].map(quote).join(' ');
+  return entry.cwd && path.normalize(entry.cwd) !== '.' ? `cd ${quote(entry.cwd)} && ${run}` : run;
+}
+
+// End of turn: every tests entry runs the tests related to the turn's JS/TS files, or its whole suite when the turn
+// changed a runner config, a package.json or a tsconfig, or deleted a JS/TS file (the related modes cannot see those edges).
+// files: the changed files that exist; deleted: the turn's files that are gone; budgetMs: one budget for all runs and re-runs.
+// failures: the new, non-flaky ones; text: their report for the agent, or null; notes: timeouts, start errors, flaky tests.
+export function testTurn(cwd, files, deleted, budgetMs) {
+  const result = { failures: [], notes: [], text: null };
+  const entries = readLoopConfig(cwd).tests;
+  const code = files.filter(isCode);
+  const whole = deleted.some(isCode) || [...files, ...deleted].some(isConfigChange);
+  if (!entries.length || (!code.length && !whole)) return result;
+  const started = Date.now();
+  const deadline = started + budgetMs;
+  const commands = [];
+  let knownMoved = false;
+  for (const entry of entries) {
+    const command = entryCommand(cwd, entry, whole ? null : code);
+    const stopped = () => `codemyrules: the test run stopped after ${Math.round((Date.now() - started) / 1000)} s; run it yourself: ${command}`;
+    if (deadline - Date.now() <= 0) { result.notes.push(stopped()); continue; }
+    const r = runEntry(cwd, entry, whole ? {} : { files: code.map((f) => path.resolve(cwd, f)) }, deadline - Date.now());
+    if (r.timedOut) { result.notes.push(stopped()); continue; }
+    if (r.startError) {
+      result.notes.push(`codemyrules: ${entry.runner} in ${entry.cwd} could not run the tests:\n${r.startError.split('\n').slice(-5).join('\n')}`);
+      continue;
+    }
+    const fresh = newFailures(cwd, entry, parseReport(cwd, entry, r.report), Math.max(0, deadline - Date.now()));
+    if (fresh.flaky.length) result.notes.push(`codemyrules: these tests failed, then passed when run again (flaky): ${fresh.flaky.join(', ')}`);
+    if (fresh.failures.length) {
+      result.failures.push(...fresh.failures);
+      commands.push(command);
+      knownMoved ||= fresh.knownMoved;
+    }
+  }
+  if (result.failures.length) {
+    const command = commands.length > 1 ? commands.map((c) => `(${c})`).join('; ') : commands[0];
+    // only with new failures: after a pull or a branch switch they can be failures of others that the known list misses
+    const moved = knownMoved ? `\ncodemyrules: the known test failures were recorded at ${knownFailures(cwd).commit.slice(0, 7)}; record them again with: codemyrules tests record .` : '';
+    result.text = formatTestFailures(result.failures, command) + moved;
+  }
+  return result;
 }

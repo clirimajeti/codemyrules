@@ -45,9 +45,9 @@ export async function main(input, event) {
   const tell = (lines) => { if (lines.length) process.stderr.write(lines.join('\n') + '\n'); };
 
   if (event === 'agentStop') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!(input.stop_hook_active ?? input.stopHookActive));
-    if (action === 'block') { out({ decision: 'block', reason: [...notes, formatFindings(findings)].join('\n') }); return 0; }
-    if (action === 'report') { tell([...notes, stillFailing(findings)]); return 2; }
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!(input.stop_hook_active ?? input.stopHookActive));
+    if (action === 'block') { out({ decision: 'block', reason: [...notes, toAgent].join('\n') }); return 0; }
+    if (action === 'report') { tell([...notes, stillFailing(toAgent)]); return 2; }
     tell(notes);
     return 0;
   }

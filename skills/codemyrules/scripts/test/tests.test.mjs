@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLoopConfig } from '../install.mjs';
 import { readLoopConfig } from '../core/lib.mjs';
-import { failureKey, formatTestFailures, knownFailures, newFailures, parseReport, runEntry, runnerArgs, runnerEntry } from '../core/tests.mjs';
+import { failureKey, formatTestFailures, knownFailures, newFailures, parseReport, runEntry, runnerArgs, runnerEntry, testTurn } from '../core/tests.mjs';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-runner.mjs');
 
@@ -213,4 +213,87 @@ test('a re-run that matched no test does not make a failure flaky', (t) => {
 
 test('knownMoved is false when there is no known list', (t) => {
   assert.equal(newFailures(project(t), ENTRY, [], 1000).knownMoved, false);
+});
+
+// testTurn: the end-of-turn run over every tests entry
+function withTests(dir, tests) {
+  fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), JSON.stringify({ tests }));
+  for (const e of tests) fs.mkdirSync(path.join(dir, e.cwd), { recursive: true });
+}
+const calls = (log) => (fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
+
+test('every entry gets the changed file', (t) => {
+  const dir = project(t);
+  withTests(dir, [{ runner: 'vitest', cwd: 'packages/shared' }, { runner: 'vitest', cwd: 'apps/web' }]);
+  const log = scenario(dir, { report: { testResults: [] } });
+  const r = testTurn(dir, ['packages/shared/x.ts', 'README.md'], [], 10000);
+  assert.deepEqual(r, { failures: [], notes: [], text: null });
+  const runs = calls(log);
+  assert.equal(runs.length, 2);
+  for (const args of runs) {
+    assert.equal(args[0], 'related');
+    assert.deepEqual(args.filter((a) => a.endsWith('x.ts')), [path.join(dir, 'packages/shared/x.ts')]);
+    assert.ok(!args.some((a) => a.endsWith('README.md')));
+  }
+});
+
+test('a config change or a deleted file runs the whole suite', (t) => {
+  const dir = project(t);
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const log = scenario(dir, { report: { testResults: [] } });
+  testTurn(dir, ['src/a.ts', 'vitest.config.ts'], [], 10000);
+  testTurn(dir, ['src/a.ts'], ['src/old.ts'], 10000);
+  testTurn(dir, [], ['src/old.ts'], 10000);
+  testTurn(dir, ['package.json'], [], 10000);
+  testTurn(dir, ['src/a.ts'], ['notes.md'], 10000);
+  assert.deepEqual(calls(log).map((a) => a[0]), ['run', 'run', 'run', 'run', 'related']);
+});
+
+test('no tests key, or no JS/TS file in the turn: the runner never starts', (t) => {
+  const dir = project(t);
+  const log = scenario(dir, { report: { testResults: [] } });
+  assert.deepEqual(testTurn(dir, ['src/a.ts'], ['src/b.ts'], 10000), { failures: [], notes: [], text: null });
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  assert.deepEqual(testTurn(dir, ['README.md', 'app.py'], ['old.md'], 10000), { failures: [], notes: [], text: null });
+  assert.deepEqual(calls(log), []);
+});
+
+test('testTurn reports new failures with the command that runs them', (t) => {
+  const dir = project(t);
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  scenario(dir, { report: { testResults: [{ name: `${dir}/src/sum.test.ts`, status: 'failed', assertionResults: [{ status: 'failed', fullName: 'sum adds two', failureMessages: ['expected 3'] }] }] } });
+  const r = testTurn(dir, ['src/sum.ts'], [], 10000);
+  assert.equal(r.failures.length, 1);
+  assert.match(r.text, /^codemyrules: tests related to this turn's changes fail:/);
+  assert.match(r.text, /src\/sum\.test\.ts > sum adds two/);
+  assert.match(r.text, /Run them all: npx vitest related src\/sum\.ts --run$/);
+});
+
+test('testTurn gives a note for a slow runner and for a runner that cannot start', (t) => {
+  const dir = project(t);
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }, { runner: 'jest', cwd: 'web' }]);
+  scenario(dir, { sleepMs: 5000 });
+  const started = Date.now();
+  const r = testTurn(dir, ['src/a.ts'], [], 500);
+  assert.ok(Date.now() - started < 3000, `took ${Date.now() - started}`);
+  assert.equal(r.text, null);
+  assert.equal(r.notes.length, 2);
+  assert.match(r.notes[0], /^codemyrules: the test run stopped after \d+ s; run it yourself: npx vitest related src\/a\.ts --run$/);
+  assert.match(r.notes[1], /^codemyrules: the test run stopped after \d+ s; run it yourself: cd web && npx jest --findRelatedTests \.\.\/src\/a\.ts --passWithNoTests$/);
+  scenario(dir, { exit: 1, output: 'boom: config broken' });
+  const broken = testTurn(dir, ['src/a.ts'], [], 10000);
+  assert.match(broken.notes[0], /vitest.*boom: config broken/s);
+  assert.match(broken.notes[1], /jest is not installed/);
+});
+
+test('runEntry stops the runner and the processes it started', { skip: process.platform === 'win32' && 'POSIX process groups only' }, async (t) => {
+  const dir = project(t);
+  const pidFile = path.join(dir, 'child.pid');
+  scenario(dir, { sleepMs: 5000, childPidFile: pidFile });
+  const r = runEntry(dir, { runner: 'vitest', cwd: '.' }, { files: ['a.ts'] }, 1000);
+  assert.equal(r.timedOut, true);
+  const pid = Number(fs.readFileSync(pidFile, 'utf8'));
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
 });

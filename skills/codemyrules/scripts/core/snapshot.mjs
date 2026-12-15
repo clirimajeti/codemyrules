@@ -254,8 +254,10 @@ export function checkChanges(cwd, id, sessionId, command) {
     let wasProtected = [];
     try { wasProtected = entry(before[loop]).h ? JSON.parse(readBlob(cwd, entry(before[loop]).h)).protect ?? [] : []; } catch { /* unreadable before: the current list decides */ }
     if (!Array.isArray(wasProtected)) wasProtected = [];
-    const code = changed.filter((f) => !setup.has(f) && !ours(f) && fs.existsSync(path.join(cwd, f)));
-    try { recordEdited(cwd, sessionId, code); } catch (e) {
+    // the end of the turn gets the deleted files too (they make the test run take the whole suite); the linters only the rest
+    const turn = changed.filter((f) => !setup.has(f) && !ours(f));
+    const code = turn.filter((f) => fs.existsSync(path.join(cwd, f)));
+    try { recordEdited(cwd, sessionId, turn); } catch (e) {
       notes.push(`codemyrules: could not record the changed files (${firstLine(e)})`);
     }
     const lint = lintFast(cwd, sessionId, code);

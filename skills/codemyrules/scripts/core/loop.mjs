@@ -2,6 +2,7 @@
 // Results are plain data; each harness adapter decides how to hand them to its agent and user.
 import fs from 'node:fs';
 import path from 'node:path';
+import { testTurn } from './tests.mjs';
 import { BUDGET_MS, FOOTER, changedLines, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
 
 const firstLine = (e) => e.message.split('\n')[0];
@@ -58,9 +59,13 @@ export function lintFast(cwd, sessionId, files, result = { info: [], notes: [], 
   return result;
 }
 
-// End of turn: all linters on the files edited this turn.
-// action 'block': send the findings back once; 'report': still failing after that retry, tell the user;
+// the shared budget of the end-of-turn test run when no tests entry sets budgetSec
+const TEST_BUDGET_SEC = 90;
+
+// End of turn: all linters on the files edited this turn, then the tests related to them (core/tests.mjs).
+// action 'block': send the findings and failing tests back once; 'report': still failing after that retry, tell the user;
 // 'pass': nothing to block (notes may still be set).
+// text: what the agent gets on a block, the lint findings and then the failing tests; stillFailing(text) is the report to the user.
 // sentBack: the harness says a stop hook sent this turn back (Claude Code's stop_hook_active). It counts as our retry only
 // together with our own mark: another hook (a notes or test check) also sets it, and that is no reason to only report.
 export function lintTurn(cwd, sessionId, sentBack) {
@@ -69,33 +74,43 @@ export function lintTurn(cwd, sessionId, sentBack) {
   const retried = !!sentBack && fs.existsSync(mark);
   // the turn ends unless we block, so its set of edited files, its base commit and the mark are done
   const done = (result) => {
-    if (result.action === 'block') fs.writeFileSync(mark, String(result.findings.length));
+    // the mark holds how many findings and failing tests were sent back
+    if (result.action === 'block') fs.writeFileSync(mark, String(result.findings.length + result.testFailures.length));
     else {
-      // the outcome of the retry, for the report's fix rate; the mark holds how many findings were sent back
+      // the outcome of the retry, for the report's fix rate
       if (retried) logRows(cwd, [{ event: result.action === 'report' ? 'retry-fail' : 'retry-pass', count: Number(fs.readFileSync(mark, 'utf8')) || 0 }]);
       for (const f of [tf, mark, turnBaseFile(cwd, sessionId)]) fs.rmSync(f, { force: true });
     }
     return result;
   };
-  const pass = (notes = []) => done({ action: 'pass', findings: [], notes });
+  const pass = (notes = []) => done({ action: 'pass', findings: [], testFailures: [], notes, text: '' });
 
   let edited = [];
   try { edited = [...new Set(fs.readFileSync(tf, 'utf8').split('\n').filter(Boolean))]; } catch { /* no edits this turn */ }
   if (!edited.length) return pass();
   const changed = changedLines(cwd, edited, turnBase(cwd, sessionId));
-  const files = edited.filter((f) => changed?.has(f) && fs.existsSync(path.join(cwd, f)));
-  if (!files.length) return pass();
-  let linters;
-  try { linters = readLoopConfig(cwd).linters; } catch (e) {
+  const exists = (f) => fs.existsSync(path.join(cwd, f));
+  // the linters get the changed files that exist; the tests also get the deleted ones (a deleted module has no related tests)
+  const files = edited.filter((f) => changed?.has(f) && exists(f));
+  const deleted = edited.filter((f) => !exists(f));
+  if (!files.length && !deleted.length) return pass();
+  let config;
+  try { config = readLoopConfig(cwd); } catch (e) {
     return pass([`codemyrules: loop.json could not be read (${firstLine(e)})`]);
   }
-  const { findings, notes, project = [] } = runLinters(cwd, linters, files, BUDGET_MS.turn);
+  const { findings, notes, project = [] } = files.length ? runLinters(cwd, config.linters, files, BUDGET_MS.turn) : { findings: [], notes: [] };
   const mine = [...onChangedLines(findings, changed), ...project.flatMap((p) => projectFindings(p, files))];
-  if (!mine.length) return pass(notes);
-  if (retried) return done({ action: 'report', findings: mine, notes });
+  let tests = { failures: [], notes: [], text: null };
+  try { tests = testTurn(cwd, files, deleted, Math.max(...config.tests.map((e) => e.budgetSec ?? TEST_BUDGET_SEC), 0) * 1000); } catch (e) {
+    tests.notes.push(`codemyrules: the test run failed (${firstLine(e)})`);
+  }
+  notes.push(...tests.notes);
+  if (!mine.length && !tests.failures.length) return pass(notes);
+  const result = { findings: mine, testFailures: tests.failures, notes, text: [formatFindings(mine), tests.text].filter(Boolean).join('\n') };
+  if (retried) return done({ action: 'report', ...result });
   logFindings(cwd, mine, 'turn');
-  return done({ action: 'block', findings: mine, notes });
+  return done({ action: 'block', ...result });
 }
 
-// the user-facing text for findings left after the one retry
-export const stillFailing = (findings) => `codemyrules: still failing after one retry:\n${formatFindings(findings).replace(`\n${FOOTER}`, '')}`;
+// the user-facing text for what is left after the one retry; text: the text lintTurn sent back
+export const stillFailing = (text) => `codemyrules: still failing after one retry:\n${text.replace(`\n${FOOTER}`, '')}`;

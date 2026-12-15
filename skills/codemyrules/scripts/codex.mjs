@@ -39,9 +39,9 @@ export async function main(input, projectDir) {
   const context = (text, lines = []) => out({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text }, ...say(lines) });
 
   if (event === 'Stop') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!input.stop_hook_active);
-    if (action === 'block') out({ decision: 'block', reason: [...notes, formatFindings(findings)].join('\n') });
-    else out(say(action === 'report' ? [...notes, stillFailing(findings)] : notes));
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!input.stop_hook_active);
+    if (action === 'block') out({ decision: 'block', reason: [...notes, toAgent].join('\n') });
+    else out(say(action === 'report' ? [...notes, stillFailing(toAgent)] : notes));
     return 0;
   }
 

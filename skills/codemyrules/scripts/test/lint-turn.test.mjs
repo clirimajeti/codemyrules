@@ -220,3 +220,87 @@ test('project scope: an import-linter module a.b also names a/b/__init__.py', ()
     assert.match(r.stderr, /pkg\/sub\.py:1 C imports other/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// related tests at the end of the turn, with the fake runner as vitest
+const runner = path.join(here, 'fixtures', 'fake-runner.mjs');
+function withTests(tests, report, fn, extra = {}) {
+  const dir = setup();
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-run-'));
+  const loop = path.join(dir, '.claude/codemyrules/loop.json');
+  fs.writeFileSync(loop, JSON.stringify({ ...JSON.parse(fs.readFileSync(loop, 'utf8')), tests }));
+  fs.mkdirSync(path.join(dir, 'node_modules/vitest'), { recursive: true });
+  fs.copyFileSync(runner, path.join(dir, 'node_modules/vitest/vitest.mjs'));
+  const scenario = path.join(tmp, 'scenario.json');
+  fs.writeFileSync(scenario, JSON.stringify({ report: report(dir), ...extra }));
+  process.env.FAKE_RUNNER_SCENARIO = scenario;
+  process.env.FAKE_RUNNER_LOG = path.join(tmp, 'runner.log');
+  try { fn(dir, process.env.FAKE_RUNNER_LOG); } finally {
+    delete process.env.FAKE_RUNNER_SCENARIO;
+    delete process.env.FAKE_RUNNER_LOG;
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+const VITEST = [{ runner: 'vitest', cwd: '.' }];
+const failing = (...names) => (dir) => ({ testResults: [{ name: `${dir}/src/sum.test.ts`, status: 'failed',
+  assertionResults: names.map((n) => ({ status: 'failed', fullName: n, failureMessages: [`expected 3\n    at ${dir}/src/sum.test.ts:4:10`] })) }] });
+
+test("a changed helper whose caller's test breaks blocks the turn", () => withTests(VITEST, failing('sum adds two'), (dir) => {
+  edit(dir, 'a.ts', 5); // no lint finding on line 5
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 2, r.stdout + r.stderr);
+  assert.match(r.stderr, /^codemyrules: tests related to this turn's changes fail:\nsrc\/sum\.test\.ts > sum adds two\n {2}expected 3\n/);
+  assert.match(r.stderr, /at src\/sum\.test\.ts:4/);
+  assert.doesNotMatch(r.stderr, /Fix these before you finish/);
+  const again = run(dir, { stop_hook_active: true });
+  assert.equal(again.status, 0);
+  const msg = JSON.parse(again.stdout).systemMessage;
+  assert.match(msg, /^codemyrules: still failing after one retry:\ncodemyrules: tests related/);
+  assert.match(msg, /sum adds two/);
+  const rows = fs.readFileSync(path.join(dir, '.claude/codemyrules/failures.log'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+  assert.deepEqual(rows.map((x) => [x.event, x.count]), [['retry-fail', 1]]);
+}));
+
+test('lint findings come first, then the failing tests', () => withTests(VITEST, failing('sum adds two'), (dir) => {
+  edit(dir, 'a.ts', 2);
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /^src\/a\.ts:2 fake\/rule bad\nFix these before you finish.*\ncodemyrules: tests related to this turn's changes fail:\nsrc\/sum\.test\.ts > sum adds two/s);
+}));
+
+test('a slow runner gives a note, and lint findings still block', () => withTests([{ runner: 'vitest', cwd: '.', budgetSec: 1 }], () => null, (dir) => {
+  edit(dir, 'a.ts', 2);
+  const started = Date.now();
+  const r = run(dir, { stop_hook_active: false });
+  assert.ok(Date.now() - started < 4000, `took ${Date.now() - started}`);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /src\/a\.ts:2 fake\/rule bad/);
+  assert.match(r.stdout, /codemyrules: the test run stopped after 1 s; run it yourself: npx vitest related src\/a\.ts --run/);
+}, { sleepMs: 8000 }));
+
+test('a known failure does not block, and a moved HEAD names the record command', () => withTests(VITEST, failing('sum adds two', 'sum adds three'), (dir) => {
+  const head = spawnSync('git', ['rev-parse', 'HEAD'], { cwd: dir, encoding: 'utf8' }).stdout.trim();
+  const known = (commit, names) => fs.writeFileSync(path.join(dir, '.claude/codemyrules/known-test-failures.json'),
+    JSON.stringify({ commit, failures: names.map((name) => ({ cwd: '.', file: 'src/sum.test.ts', name })) }));
+  known(head, ['sum adds two', 'sum adds three']);
+  edit(dir, 'a.ts', 5);
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(r.stdout + r.stderr, '');
+  known('0123456789abcdef', ['sum adds two']);
+  edit(dir, 'a.ts', 5);
+  const moved = run(dir, { stop_hook_active: false });
+  assert.equal(moved.status, 2);
+  assert.match(moved.stderr, /sum adds three/);
+  assert.doesNotMatch(moved.stderr, /sum adds two/);
+  assert.match(moved.stderr, /codemyrules: the known test failures were recorded at 0123456; record them again with: codemyrules tests record \./);
+}));
+
+test('a deleted file is still run against the tests, not linted', () => withTests(VITEST, () => ({ testResults: [] }), (dir, log) => {
+  fs.rmSync(path.join(dir, 'src/b.ts'));
+  fs.appendFileSync(turnFile(dir), 'src/b.ts\n');
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.equal(fs.existsSync(path.join(dir, 'fake-argv.json')), false);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]), ['run']);
+}));

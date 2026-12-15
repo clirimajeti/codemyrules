@@ -47,9 +47,9 @@ export async function main(input) {
   }
 
   if (event === 'AfterAgent') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!input.stop_hook_active);
-    if (action === 'block') out({ decision: 'deny', reason: [...notes, formatFindings(findings)].join('\n') });
-    else if (action === 'report') out(say([...notes, stillFailing(findings)]));
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!input.stop_hook_active);
+    if (action === 'block') out({ decision: 'deny', reason: [...notes, toAgent].join('\n') });
+    else if (action === 'report') out(say([...notes, stillFailing(toAgent)]));
     else if (notes.length) out(say(notes));
     return 0;
   }

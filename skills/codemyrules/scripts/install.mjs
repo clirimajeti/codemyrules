@@ -50,11 +50,14 @@ const entry = (matcher, cli, hook, timeout) => ({
   hooks: [{ type: 'command', command: `node "${cli}" hook ${hook}${hook === 'guard' || hook === 'shell' ? FAIL_CLOSED : ''}`, timeout }],
 });
 
+// the end-of-turn hook: the linters, then the related tests with their 90 s budget, and room for both
+const TURN_TIMEOUT_SEC = 240;
+
 export const hookEntries = (cli) => ({
   PreToolUse: [entry('Edit|Write|MultiEdit', cli, 'guard', 10), entry('Bash|NotebookEdit', cli, 'shell', 10)],
   PostToolUse: [entry('Edit|Write|MultiEdit', cli, 'edited', 30), entry('Bash|NotebookEdit', cli, 'shell', 30)],
   PostToolUseFailure: [entry('Bash|NotebookEdit', cli, 'shell', 30)],
-  Stop: [entry(undefined, cli, 'turn', 120)],
+  Stop: [entry(undefined, cli, 'turn', TURN_TIMEOUT_SEC)],
   SessionStart: [entry('startup', cli, 'start', 10)],
 });
 
@@ -67,7 +70,7 @@ export function geminiHooks(cli, platform = process.platform) {
   const failClosed = platform === 'win32' ? `; if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine(${quoteArg(UNRUNNABLE, platform)}); exit 2 }` : FAIL_CLOSED;
   const hook = (matcher, timeout, suffix = '') => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command: command + suffix, timeout }] }];
   const tools = 'write_file|replace|run_shell_command';
-  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, 120000), SessionStart: hook('startup', 10000) };
+  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, TURN_TIMEOUT_SEC * 1000), SessionStart: hook('startup', 10000) };
 }
 
 // Codex hooks: the lint loop only, no guard (a Codex PreToolUse hook cannot ask the user).
@@ -77,7 +80,7 @@ export function geminiHooks(cli, platform = process.platform) {
 export function codexHooks(projectDir) {
   const command = `node "${pinnedCli(projectDir)}" hook codex "${projectDir}"`;
   const hook = (matcher, timeout, extra) => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout, ...extra }] }];
-  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30, { additionalContextLimit: 0 }), Stop: hook(undefined, 120) };
+  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30, { additionalContextLimit: 0 }), Stop: hook(undefined, TURN_TIMEOUT_SEC) };
 }
 
 // a hook command codemyrules wrote: a copied script (before the npm package) or the CLI, wherever it was installed
@@ -121,7 +124,7 @@ export const copilotHooks = (projectDir) => {
     preToolUse: hook('preToolUse', 'edit|create|bash|powershell', 10),
     postToolUse: hook('postToolUse', 'edit|create|bash|powershell', 30),
     postToolUseFailure: hook('postToolUseFailure', 'bash|powershell', 30),
-    agentStop: hook('agentStop', undefined, 120),
+    agentStop: hook('agentStop', undefined, TURN_TIMEOUT_SEC),
   } }, null, 2) + '\n';
 };
 
