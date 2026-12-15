@@ -294,12 +294,32 @@ const packageRunner = ([cmd, sub]) =>
     : (cmd === 'npm' && sub === 'exec') || ((cmd === 'pnpm' || cmd === 'yarn') && sub === 'dlx') ? `${cmd} ${sub}` : null;
 
 // The hooks silently skip malformed entries, so a broken config must be refused here, before anything is installed.
+function validateTests(tests, projectDir) {
+  if (!Array.isArray(tests)) return ['tests must be a list'];
+  const errs = [];
+  tests.forEach((e, i) => {
+    const at = `tests[${i}]`;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return errs.push(`${at} must be an object`);
+    if (!['vitest', 'jest'].includes(e.runner)) errs.push(`${at}.runner is "${e.runner}", expected vitest or jest`);
+    if (typeof e.cwd !== 'string' || !e.cwd) errs.push(`${at}.cwd must be a path relative to the project root`);
+    else {
+      const abs = path.resolve(projectDir, e.cwd);
+      const rel = path.relative(projectDir, abs);
+      if (rel.startsWith('..') || path.isAbsolute(rel) || !fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) errs.push(`${at}.cwd "${e.cwd}" is not a folder in the project`);
+    }
+    if (e.args !== undefined && !isStrList(e.args)) errs.push(`${at}.args must be a list of strings`);
+    if (e.budgetSec !== undefined && !(typeof e.budgetSec === 'number' && e.budgetSec > 0)) errs.push(`${at}.budgetSec must be a positive number`);
+  });
+  return errs;
+}
+
 export function validateLoopConfig(cfg, projectDir, { platform = process.platform, env = process.env } = {}) {
   const errs = [];
   if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters" and "protect"'];
-  for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect" and "weeklySummary")`);
+  for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary', 'tests'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect", "weeklySummary" and "tests")`);
   if (cfg.weeklySummary !== undefined && typeof cfg.weeklySummary !== 'boolean') errs.push('weeklySummary must be true or false');
   if (cfg.protect !== undefined && !isStrList(cfg.protect)) errs.push('protect must be a list of path patterns (strings)');
+  if (cfg.tests !== undefined) errs.push(...validateTests(cfg.tests, projectDir));
   if (cfg.linters !== undefined && !Array.isArray(cfg.linters)) return [...errs, 'linters must be a list'];
   (cfg.linters ?? []).forEach((l, i) => {
     const at = `linters[${i}]`;
