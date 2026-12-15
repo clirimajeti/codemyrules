@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { CONFIG_DIR, headCommit } from './lib.mjs';
 
 export const CODE_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
 
@@ -67,4 +68,81 @@ export function runEntry(cwd, entry, opts, budgetMs) {
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
+}
+
+const slashed = (p) => String(p).replace(/\\/g, '/').replace(/^file:\/\//, '').replace(/\/+$/, '');
+
+// project-relative path with /, or null when the path is outside the project
+function inside(root, p) {
+  const r = slashed(root);
+  const f = slashed(p);
+  return f.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? f.slice(r.length + 1) : null;
+}
+
+// the first file:line of a stack that is in the project and not in node_modules
+function stackLocation(root, text) {
+  for (const m of String(text).matchAll(/((?:[A-Za-z]:)?[^\s()<>'"]+?):(\d+):\d+/g)) {
+    const rel = inside(root, m[1]);
+    if (rel && !/(^|\/)node_modules\//.test(rel)) return `${rel}:${m[2]}`;
+  }
+  return null;
+}
+
+// one item per failed test, and one per test file that failed without a failed test (a load error)
+export function parseReport(cwd, entry, report) {
+  const items = [];
+  for (const file of report?.testResults ?? []) {
+    const rel = inside(cwd, file.name) ?? slashed(file.name);
+    const failed = (file.assertionResults ?? []).filter((a) => a.status === 'failed');
+    for (const a of failed) {
+      const messages = a.failureMessages ?? [];
+      items.push({ cwd: entry.cwd ?? '.', file: rel, name: a.fullName ?? a.title ?? '', message: messages.join('\n'), at: stackLocation(cwd, messages.join('\n')) });
+    }
+    if (!failed.length && file.status === 'failed') {
+      items.push({ cwd: entry.cwd ?? '.', file: rel, name: '', message: file.message ?? '', at: stackLocation(cwd, file.message ?? '') });
+    }
+  }
+  return items;
+}
+
+export const failureKey = ({ cwd, file, name }) => JSON.stringify([cwd ?? '.', file, name]);
+
+export const KNOWN_FILE = `${CONFIG_DIR}/known-test-failures.json`;
+
+export function knownFailures(cwd) {
+  try {
+    const raw = JSON.parse(fs.readFileSync(path.join(cwd, KNOWN_FILE), 'utf8'));
+    const list = Array.isArray(raw.failures) ? raw.failures.filter((f) => f && typeof f.file === 'string' && typeof f.name === 'string') : [];
+    return { commit: typeof raw.commit === 'string' ? raw.commit : null, set: new Set(list.map(failureKey)) };
+  } catch {
+    return { commit: null, set: new Set() };
+  }
+}
+
+// drops known failures; a failure that passes when run alone again is flaky
+export function newFailures(cwd, entry, failures, budgetMs) {
+  const known = knownFailures(cwd);
+  const kept = [];
+  const flaky = [];
+  for (const f of failures.filter((x) => !known.set.has(failureKey(x)))) {
+    if (!f.name) { kept.push(f); continue; }
+    const file = path.relative(path.resolve(cwd, entry.cwd ?? '.'), path.resolve(cwd, f.file)).split(path.sep).join('/');
+    const r = runEntry(cwd, entry, { test: { file, name: f.name } }, budgetMs);
+    const again = r.report ? parseReport(cwd, entry, r.report) : null;
+    if (again && !again.length) flaky.push(`${f.file} > ${f.name}`);
+    else kept.push(f);
+  }
+  return { failures: kept, flaky, knownMoved: known.commit !== headCommit(cwd) };
+}
+
+export function formatTestFailures(failures, command) {
+  const lines = ["codemyrules: tests related to this turn's changes fail:"];
+  for (const f of failures.slice(0, 10)) {
+    lines.push(f.name ? `${f.file} > ${f.name}` : f.file);
+    for (const l of f.message.split('\n').slice(0, 5)) lines.push(`  ${l}`);
+    if (f.at) lines.push(`  at ${f.at}`);
+  }
+  if (failures.length > 10) lines.push(`and ${failures.length - 10} more`);
+  lines.push(`Run them all: ${command}`);
+  return lines.join('\n');
 }
