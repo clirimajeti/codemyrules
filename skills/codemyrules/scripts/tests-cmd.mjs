@@ -3,6 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { CONFIG_DIR, headCommit, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { validateLoopConfig } from './install.mjs';
 import { KNOWN_FILE, parseReport, runEntry, runnerEntry, writeAtomic } from './core/tests.mjs';
 
 const USAGE = 'usage: codemyrules tests detect <project-dir> [--apply]\n       codemyrules tests record <project-dir>';
@@ -63,7 +64,7 @@ export function record(root, entries) {
   for (const entry of entries) {
     const r = runEntry(root, entry, {}, RECORD_BUDGET_MS);
     if (r.timedOut || !r.report) {
-      console.error(`codemyrules: ${entry.runner} in ${entry.cwd} ${r.timedOut ? 'did not finish in 600 s' : `failed to start: ${r.startError}`}`);
+      console.error(`codemyrules: ${entry.runner} in ${entry.cwd} ${r.timedOut ? 'did not finish in 600 s' : r.startError ? `failed to start: ${r.startError}` : 'wrote no report'}`);
       return null;
     }
     const found = parseReport(root, entry, r.report);
@@ -94,7 +95,20 @@ export function main(argv) {
   if (skipped.length) console.log(`skipped, the runner is not installed in node_modules: ${skipped.join(', ')}`);
   if (!apply) return 0;
   if (!fs.existsSync(loopFile)) { console.error(`codemyrules: no ${CONFIG_DIR}/loop.json; run codemyrules install first`); return 1; }
-  const cfg = JSON.parse(fs.readFileSync(loopFile, 'utf8'));
-  writeAtomic(loopFile, { ...cfg, tests: entries });
-  return entries.length && !record(root, entries) ? 1 : 0;
+  if (!entries.length) { console.log('nothing found: loop.json is unchanged'); return 0; }
+  let cfg;
+  try { cfg = JSON.parse(fs.readFileSync(loopFile, 'utf8')); } catch (e) { console.error(`codemyrules: ${CONFIG_DIR}/loop.json cannot be read: ${e.message.split('\n')[0]}`); return 1; }
+  const old = Array.isArray(cfg.tests) ? cfg.tests : [];
+  const same = (a, b) => a?.runner === b.runner && a?.cwd === b.cwd;
+  // an entry that is already there keeps its hand-set args and budgetSec; entries detect did not find stay
+  const merged = [...entries.map((e) => old.find((o) => same(o, e)) ?? e), ...old.filter((o) => !entries.some((e) => same(o, e)))];
+  const kept = old.filter((o) => !entries.some((e) => same(o, e)));
+  if (kept.length) console.log(`kept, detect did not find them: ${kept.map((o) => `${o?.cwd} (${o?.runner})`).join(', ')}`);
+  const next = { ...cfg, tests: merged };
+  const errs = validateLoopConfig(next, root);
+  if (errs.length) { console.error(`codemyrules: loop.json would be invalid:\n${errs.join('\n')}`); return 1; }
+  const tmp = `${loopFile}.${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
+  fs.renameSync(tmp, loopFile);
+  return record(root, merged) ? 0 : 1;
 }

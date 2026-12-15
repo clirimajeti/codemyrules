@@ -526,3 +526,31 @@ test('tests record exits 1 without a loop.json tests entry, 2 on bad usage', (t)
   assert.equal(cmr(['nope', dir]).status, 2);
   assert.equal(cmr(['detect']).status, 2);
 });
+
+test('detect --apply keeps hand-set options, entries it did not find, and a list when nothing is found', (t) => {
+  const dir = project(t);
+  write(dir, 'package.json', pkg({ vitest: '1' }));
+  const loop = path.join(dir, '.claude/codemyrules/loop.json');
+  fs.mkdirSync(path.join(dir, 'old'));
+  fakeRunner(dir, 'node_modules/jest/bin/jest.js');
+  const old = [{ runner: 'vitest', cwd: '.', args: ['--bail'], budgetSec: 30 }, { runner: 'jest', cwd: 'old' }];
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({ tests: old }));
+  scenario(dir, { report: { testResults: [] } });
+  const r = cmr(['detect', dir, '--apply']);
+  assert.equal(r.status, 0, r.stderr + r.stdout);
+  assert.deepEqual(JSON.parse(fs.readFileSync(loop, 'utf8')).tests, old);
+  assert.match(r.stdout, /kept.*old/);
+  assert.ok(fs.readFileSync(loop, 'utf8').endsWith('}\n'));
+  const empty = project(t, { vitest: false });
+  fs.mkdirSync(path.join(empty, 'old'));
+  write(empty, '.claude/codemyrules/loop.json', JSON.stringify({ tests: old }));
+  assert.equal(cmr(['detect', empty, '--apply']).status, 0);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(empty, '.claude/codemyrules/loop.json'), 'utf8')).tests, old);
+  write(empty, '.claude/codemyrules/loop.json', '{bad');
+  write(empty, 'package.json', pkg({ vitest: '1' }));
+  fakeRunner(empty, 'node_modules/vitest/vitest.mjs');
+  const bad = cmr(['detect', empty, '--apply']);
+  assert.equal(bad.status, 1);
+  assert.ok(!bad.stderr.includes('    at '));
+  delete process.env.FAKE_RUNNER_SCENARIO; delete process.env.FAKE_RUNNER_LOG;
+});
