@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { toEdit } from '../gemini.mjs';
+import { snapshot } from './undo-helpers.mjs';
 
 const CLI = path.join(import.meta.dirname, '..', 'cli.mjs');
 const fixture = path.join(import.meta.dirname, 'fixtures', 'fake-eslint.mjs');
@@ -143,4 +144,23 @@ test('an unreadable loop.json does not switch the guard off', (t) => {
   const { pre } = edit('src/a.ts', 5);
   assert.equal(pre.json.decision, 'ask');
   assert.match(pre.json.systemMessage, /loop\.json could not be read/);
+});
+
+test('the shell snapshot keeps the command', (t) => {
+  const { dir, hook } = setup(t);
+  const call = { tool_name: 'run_shell_command', tool_input: { command: 'echo x > eslint.config.js' } };
+  assert.equal(hook({ hook_event_name: 'BeforeTool', ...call }).stdout, '');
+  const s = snapshot(dir);
+  assert.equal(s.command, 'echo x > eslint.config.js');
+  assert.equal(s.session, 's1');
+});
+
+test('a command that discards uncommitted work tells the user how to restore', (t) => {
+  const { dir, hook } = setup(t);
+  const call = { tool_name: 'run_shell_command', tool_input: { command: 'git checkout .' } };
+  fs.appendFileSync(path.join(dir, 'src/a.ts'), 'more();\n');
+  assert.equal(hook({ hook_event_name: 'BeforeTool', ...call }).status, 0);
+  spawnSync('git', ['checkout', '.'], { cwd: dir });
+  const post = hook({ hook_event_name: 'AfterTool', ...call, tool_response: { llmContent: '' } });
+  assert.match(post.json.systemMessage, /To get them back: codemyrules restore \. [0-9a-f]{6} --discarded --apply/);
 });

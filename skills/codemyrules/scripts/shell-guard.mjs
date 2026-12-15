@@ -5,22 +5,23 @@
 // The changed files also get the fast linters, as after an Edit, so a `sed -i` or a script gets the same feedback.
 import fs from 'node:fs';
 import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
+import { undoNotice } from './core/undo.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
 
 // one hook call; returns the exit code
 export async function main(input) {
   const cwd = fs.realpathSync.native(process.env.CLAUDE_PROJECT_DIR ?? input.cwd ?? process.cwd());
   if (input.hook_event_name === 'PreToolUse') {
-    for (const n of takeSnapshot(cwd, input.tool_use_id)) console.log(n);
+    for (const n of takeSnapshot(cwd, input.tool_use_id, { command: input.tool_input?.command ?? input.tool_name, session: input.session_id })) console.log(n);
     return 0;
   }
   const r = checkChanges(cwd, input.tool_use_id, input.session_id, input.tool_input?.command);
   if (!r) return 0;
   for (const n of r.notes) console.log(n);
-  const notice = r.installed.length ? installerNotice(r.installed) : null;
+  const notice = [r.installed.length && installerNotice(r.installed), r.undo?.discarded.length && undoNotice(r.undo)].filter(Boolean).join('\n') || null;
   if (r.reasons.length || r.findings.length) {
     const what = input.tool_name === 'NotebookEdit' ? 'notebook edit' : 'command';
-    const block = r.reasons.length ? changeBlock(what, input.tool_name, r.reasons) : {};
+    const block = r.reasons.length ? changeBlock(what, input.tool_name, r.reasons, r.discardReasons) : {};
     const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
     const systemMessage = [block.toUser, notice].filter(Boolean).join('\n') || undefined;
     // after a failure the tool result is already an error, so the message goes in as extra context

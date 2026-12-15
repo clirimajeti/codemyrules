@@ -11,6 +11,7 @@ import { checkEdit } from './core/checks.mjs';
 import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
+import { undoNotice } from './core/undo.mjs';
 
 export const EDIT_TOOLS = ['edit', 'create'];
 export const SHELL_TOOLS = ['bash', 'powershell'];
@@ -53,14 +54,14 @@ export async function main(input, event) {
 
   if (SHELL_TOOLS.includes(tool)) {
     const id = snapshotId(session, args.command);
-    if (event === 'preToolUse') { tell(takeSnapshot(cwd, id)); return 0; }
+    if (event === 'preToolUse') { tell(takeSnapshot(cwd, id, { command: args.command, session })); return 0; }
     // a failed command can still have changed files, so a failure is checked too
     const r = checkChanges(cwd, id, session, args.command);
     if (!r) return 0;
     tell([...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
-    const block = r.reasons.length ? changeBlock('command', tool, r.reasons) : {};
+    const block = r.reasons.length ? changeBlock('command', tool, r.reasons, r.discardReasons) : {};
     if (block.toUser) tell([block.toUser]);
-    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const toAgent = [block.toAgent, r.undo?.discarded.length && undoNotice(r.undo, true), r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
     if (toAgent) out({ additionalContext: toAgent });
     return 0;
   }

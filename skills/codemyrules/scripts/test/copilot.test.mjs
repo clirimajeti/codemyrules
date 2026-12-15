@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { toEdit, toolArgs } from '../copilot.mjs';
+import { snapshot } from './undo-helpers.mjs';
 
 const CLI = path.join(import.meta.dirname, '..', 'cli.mjs');
 const fixture = path.join(import.meta.dirname, 'fixtures', 'fake-eslint.mjs');
@@ -106,4 +107,22 @@ test('agentStop blocks once with the turn findings, then reports to the user', (
   assert.equal(retry.stdout, '');
   assert.match(retry.stderr, /still failing after one retry/);
   assert.equal(hook('agentStop', { stopReason: 'end_turn', stop_hook_active: false }).json, null);
+});
+
+test('the shell snapshot keeps the command', (t) => {
+  const { dir, hook } = setup(t);
+  assert.equal(hook('preToolUse', { toolName: 'bash', toolArgs: { command: 'sed -i x src/a.ts' } }).status, 0);
+  const s = snapshot(dir);
+  assert.equal(s.command, 'sed -i x src/a.ts');
+  assert.equal(s.session, 's1');
+});
+
+test('a command that discards uncommitted work tells the user how to restore', (t) => {
+  const { dir, hook } = setup(t);
+  const toolArgs = { command: 'git checkout .' };
+  fs.appendFileSync(path.join(dir, 'src/a.ts'), 'more();\n');
+  assert.equal(hook('preToolUse', { toolName: 'bash', toolArgs }).status, 0);
+  spawnSync('git', ['checkout', '.'], { cwd: dir });
+  const post = hook('postToolUse', { toolName: 'bash', toolArgs, toolResult: { resultType: 'success', textResultForLlm: '' } });
+  assert.match(post.json.additionalContext, /Tell the user they can get them back/);
 });

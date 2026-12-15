@@ -9,6 +9,7 @@ import { checkEdit } from './core/checks.mjs';
 import { CONFIG_DIR, formatFindings } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
+import { undoNotice } from './core/undo.mjs';
 import { weeklyLine } from './measure.mjs';
 
 // pi's edit and write input as the harness-neutral edit checkEdit takes, or null for other tools
@@ -39,7 +40,7 @@ export default function codemyrules(pi) {
   pi.on('tool_call', async (event, ctx) => {
     if (!installed(ctx)) return;
     const cwd = root(ctx);
-    if (event.toolName === 'bash') return void say(ctx, takeSnapshot(cwd, event.toolCallId));
+    if (event.toolName === 'bash') return void say(ctx, takeSnapshot(cwd, event.toolCallId, { command: event.input?.command, session: session(ctx) }));
     const edit = toEdit(event.toolName, event.input);
     if (!edit) return;
     let reason;
@@ -58,10 +59,11 @@ export default function codemyrules(pi) {
       const r = checkChanges(cwd, event.toolCallId, session(ctx), event.input?.command);
       if (!r) return;
       say(ctx, [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
+      if (r.undo?.discarded.length) say(ctx, [undoNotice(r.undo)], 'warning');
       if (!r.reasons.length && !r.findings.length) return;
       const toAgent = [];
       if (r.reasons.length) {
-        const block = changeBlock('command', 'bash', r.reasons);
+        const block = changeBlock('command', 'bash', r.reasons, r.discardReasons);
         say(ctx, [block.toUser], 'warning');
         toAgent.push(block.toAgent);
       }

@@ -166,6 +166,24 @@ A command that runs the codemyrules installer (a part of it starting with `codem
 A file counts as protected when it was protected before the command or after it, so rewriting `loop.json` and editing a lint config in one command still blocks.
 CI, running the project's own lint setup, stays the safety net.
 
+When a command changes the content of a file, the shell guard keeps an undo record in `.git/codemyrules/`.
+The record holds the content of each changed file before and after the command, as git objects.
+When the command discards uncommitted changes (`git checkout .`, `git reset --hard`, `git stash`, `git clean`, `rm`), the user gets a notice with the record id and the restore command.
+In Claude Code, pi, Gemini CLI and Codex, the notice goes to the user directly.
+In opencode and GitHub Copilot CLI, the hook cannot show text to the user, so the notice goes to the agent, and the agent must tell the user.
+The agent is told not to run restore itself.
+`codemyrules restore` brings the content back (see [Restore](#restore)).
+The undo record has these limits:
+- Files that git ignores are not in a record, except the codemyrules setup and the protected files.
+- Credential files are never read, so they are never in a record.
+- The record keeps file content, not the staging area: content that was only staged and that the command discarded is not in it.
+- A record is kept for 24 hours.
+- Git removes the objects of a record after its grace period of about two weeks; an explicit `git gc --prune=now` removes them at once.
+  Restore then shows "content gone".
+- With line-ending conversion (`core.autocrlf`, `eol` in `.gitattributes`), a clean file can count as uncommitted.
+  Then you can get a notice for a file that git still holds.
+  Restore stays safe: it writes back the bytes that were on disk.
+
 ## pi
 
 `codemyrules install <project-dir> --harness pi` writes `.pi/extensions/codemyrules.js` instead of the Claude Code hooks; `--harness claude,pi` writes both.
@@ -325,6 +343,78 @@ The two lines in `.git/info/exclude` are harmless and can stay or go.
 ## Status
 
 `codemyrules status <project-dir>` shows what is installed: the package version, whether every hook entry runs a CLI that exists, the pinned version and whether the copy still matches its sha256, hooks that are not pinned, copies left from before the npm package, the linters, the protected paths and the failures of the last 7 days per rule.
+
+## Restore
+
+`codemyrules restore <project-dir>` lists the undo records of the last 24 hours, newest first: the id, the age, the number of files, the number of discarded files and the command.
+`codemyrules restore <project-dir> <id>` shows what a restore of that record does.
+The id can be the first 4 or more characters of the full id.
+Run restore yourself, not through the agent.
+These options select the files:
+- `--discarded`: only the files with uncommitted changes that the command discarded.
+- `--file <path>`: only this path, relative to the project folder; you can give it more than once.
+
+The plan shows one line for each file:
+- `restore`: restore writes the content from before the command.
+- `delete`: the command created the file, and the file did not change after the command; restore deletes it.
+- `unchanged`: the file has its content from before the command already; the plan only counts these files.
+- `skip (newer changes)`: the file changed after the command, and git does not hold the new content (not in `HEAD`, not in the staging area).
+  `--force` overwrites it.
+  Content that git holds is safe to overwrite, so restore does not need `--force` for it.
+- `skip (changed with HEAD)`: the command moved `HEAD`, and the file changed with it.
+  The line shows the `git checkout` command that brings back the old content.
+- `skip (came with HEAD)`: the command moved `HEAD`, and the file came with the new `HEAD`.
+  When you move `HEAD` back, git removes the file.
+- `skip (content gone)`: git does not have the content anymore.
+- `skip (symbolic link; ...)`: restore does not write symbolic links; the line shows the `git checkout` command.
+- `skip (not in the project)` and `skip (credential file)`: restore never writes outside the project folder, under a `.git` folder or to a credential file.
+- `skip (path through a symbolic link)`: a folder in the path is a symbolic link to a place in the project; restore does not write through symbolic links.
+- `failed`: with `--apply`, restore could not write or delete the file; the line gives the first line of the error.
+
+A `restore` or `delete` line for a codemyrules setup file shows `(codemyrules setup)`, and for a protected file it shows `(protected)`.
+A record is a file that anyone can edit, so make sure that you want to write these files before you use `--apply`.
+
+When the command moved `HEAD`, the plan tells you.
+Restore writes file content on top of the current `HEAD`.
+To move `HEAD` back first, use `git reflog`.
+
+Without `--apply`, restore changes nothing.
+With `--apply`, it first keeps an undo record of the current content of each file that it writes or deletes.
+Then it writes each file to a new temporary file in the same folder and renames it over the file.
+The new file keeps the permissions of the file that it replaces, and gets the executable bit from the record (not on Windows).
+A file that is not there gets the default permissions of your umask.
+So a link at that path is replaced, not followed, and a failed write does not leave half a file.
+Then it deletes the files that the command created.
+The last line gives the id of that new record: restore it to undo the restore.
+The exit code is 0 when all is done, 1 when restore skipped a file or could not write it, and 2 for a usage error.
+A dry run is only a preview, so it exits 0 also when it shows skips.
+
+### Unfinished snapshots
+
+Sometimes the after-hook of a command does not run.
+For example, the command deleted the pinned copy (`rm -rf .claude`), so the hook cannot start, or the session stopped.
+Then the shell guard makes no undo record, but the snapshot from before the command stays in `.git/codemyrules/`.
+In Claude Code, the before-hook makes the snapshot before the permission prompt.
+So a command that the user denied or interrupted also leaves a snapshot.
+The list shows such a snapshot with `unfinished` in place of the file counts.
+An unfinished snapshot is from a command that was denied, interrupted, or whose after-hook did not run.
+The list does not show a snapshot while its files did not change.
+When one of its files changes later, the list shows the snapshot, also for a denied command.
+A restore of an unfinished snapshot uses the content that the snapshot holds:
+- `restore`: the file is gone, git holds the current content (in `HEAD` or in the staging area), or you give `--force`.
+- `unchanged`: the file has the same size and times as in the snapshot, or the same content.
+- `skip (changed since the snapshot)`: the file has other content that git does not hold; `--force` overwrites it.
+- `skip (symbolic link)`: restore does not write symbolic links.
+
+`--discarded` has no effect, because the snapshot does not know what the command discarded.
+Restore does not delete the files that the command created, because the snapshot does not know them.
+The path checks of a normal restore apply.
+After a restore that wrote all the files of the snapshot, restore deletes the snapshot: the undo record of the restore takes its place.
+When restore skipped a file, the snapshot stays, so you can restore it again with `--force`.
+
+When a command deleted the pinned copy, run restore before you install again.
+`codemyrules install <project-dir>` tells you about unfinished snapshots.
+After `rm -rf .claude`, the reinstall finds no `loop.json` and stops; restore brings back `loop.json` and the pinned copy first.
 
 ## Sharing with the team
 

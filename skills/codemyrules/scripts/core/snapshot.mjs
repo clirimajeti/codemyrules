@@ -6,17 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { contentReason, logAsk, protectReason } from './checks.mjs';
-import { CONFIG_DIR, HARNESS_FILES, committedFiles, dirtyFiles, gitDir, hashFiles, headCommit, isSecretFile, matchesPattern, readBlob, readLoopConfig } from './lib.mjs';
+import { CONFIG_DIR, HARNESS_FILES, cleanHashes, committedFiles, dirtyFiles, hashFiles, headCommit, indexEntries, isSecretFile, matchesPattern, readBlob, readLoopConfig, statKey, treeEntries } from './lib.mjs';
 import { lintFast, recordEdited } from './loop.mjs';
+import { projectKey, stateDir, writeRecord } from './undo.mjs';
 
-// Snapshots live in the work tree's git folder, not the setup folder: a command that deletes the setup folder
-// (`rm -rf .claude`, `git clean -fdx`) would otherwise delete the snapshot and leave nothing to check against.
-// The name holds a hash of the project folder, since monorepo projects share one git folder.
-const snapshotDir = (cwd) => { const g = gitDir(cwd); return g && path.join(g, 'codemyrules'); };
+// Snapshots live in the work tree's git folder (stateDir), so a command that deletes the setup folder
+// (`rm -rf .claude`, `git clean -fdx`) does not delete the snapshot and leave nothing to check against.
 const snapshotPath = (cwd, id) => {
-  const dir = snapshotDir(cwd);
-  const project = crypto.createHash('sha1').update(cwd).digest('hex').slice(0, 8);
-  return dir && path.join(dir, `shell-${project}-${String(id || 'default').replace(/[^\w-]/g, '_')}.json`);
+  const dir = stateDir(cwd);
+  return dir && path.join(dir, `shell-${projectKey(cwd)}-${String(id || 'default').replace(/[^\w-]/g, '_')}.json`);
 };
 const firstLine = (e) => e.message.split('\n')[0];
 const skipped = (e) => `codemyrules: shell guard skipped (${firstLine(e)})`;
@@ -40,12 +38,13 @@ function setupFiles(cwd) {
 
 // A snapshot whose tool never finished (the user denied it, the session crashed) and a turn that never
 // reached its end-of-turn check leave their file behind; a day old is long past any real tool call or turn.
+// Undo records are kept for a day too (KEEP_MS), and a .tmp file is a write that never got to its rename.
 const STALE_MS = 24 * 3600 * 1000;
 function sweep(cwd) {
-  for (const dir of [path.join(cwd, CONFIG_DIR), snapshotDir(cwd)].filter(Boolean)) {
+  for (const dir of [path.join(cwd, CONFIG_DIR), stateDir(cwd)].filter(Boolean)) {
     let names = [];
     try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const n of names.filter((f) => /^(?:shell-.*\.json|turn-.*\.(?:txt|base|retry))$/.test(f))) {
+    for (const n of names.filter((f) => /^(?:shell-.*\.json|undo-.*\.json(?:\.tmp)?|turn-.*\.(?:txt|base|retry))$/.test(f))) {
       const p = path.join(dir, n);
       try { if (Date.now() - fs.statSync(p).mtimeMs > STALE_MS) fs.rmSync(p, { force: true }); } catch { /* gone already */ }
     }
@@ -66,11 +65,6 @@ function protectedFiles(cwd) {
   }).filter((f) => !isSecretFile(f));
 }
 
-// Size, mtime and ctime, as git compares them: no tool can set ctime back, so an edit that restores the mtime still shows.
-const statKey = (cwd, f) => {
-  const st = fs.statSync(path.join(cwd, f), { throwIfNoEntry: false });
-  return st?.isFile() ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : null;
-};
 // Hashes of dirty files from the previous command, so an unchanged file is not read again.
 // Entries older than a day are not trusted: git prunes unreferenced objects after about two weeks.
 const cachePath = (cwd) => path.join(cwd, CONFIG_DIR, 'hash-cache.json');
@@ -78,8 +72,17 @@ const CACHE_MS = 24 * 3600 * 1000;
 // an entry of a snapshot: { h: blob id or null, k: stat key }; snapshots from before the cache held the bare id
 const entry = (v) => (v && typeof v === 'object' ? v : { h: v ?? null });
 
+// the file's type flags for an undo record: x for a regular file with an executable bit (POSIX), l for a symbolic link
+function flags(cwd, f) {
+  const st = fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false });
+  if (!st) return {};
+  if (st.isSymbolicLink()) return { l: true };
+  return st.isFile() && process.platform !== 'win32' && st.mode & 0o111 ? { x: true } : {};
+}
+
 // before the tool runs; returns notes (empty when fine)
-export function takeSnapshot(cwd, id) {
+// meta: { command, session } for the undo record; the record's id is 6 hex characters of the id and the time
+export function takeSnapshot(cwd, id, meta = {}) {
   sweep(cwd);
   try {
     const dirty = dirtyFiles(cwd);
@@ -101,8 +104,13 @@ export function takeSnapshot(cwd, id) {
     }
     // -w keeps the content in git's object store, so checkChanges can diff against it
     for (const [f, h] of hashFiles(cwd, toHash, true)) entries[f].h = h;
+    const time = Date.now();
+    const recordId = crypto.createHash('sha1').update(`${id}\0${time}`).digest('hex').slice(0, 6);
+    const command = String(meta.command ?? '').split(/\r?\n/)[0].slice(0, 200);
+    // flags go on copies: cache hits are the cache's own objects
+    const recorded = Object.fromEntries(Object.entries(entries).map(([f, e]) => [f, { ...e, ...flags(cwd, f) }]));
     // head: a commit inside the command makes its changes clean again, so they are found by comparing commits
-    fs.writeFileSync(file, JSON.stringify({ head: headCommit(cwd), files: entries }));
+    fs.writeFileSync(file, JSON.stringify({ id: recordId, time: new Date(time).toISOString(), command, session: meta.session ?? null, head: headCommit(cwd), files: recorded }));
     fs.mkdirSync(path.join(cwd, CONFIG_DIR), { recursive: true });
     fs.writeFileSync(cachePath(cwd), JSON.stringify(Object.fromEntries(Object.entries(entries).filter(([, e]) => e.h))));
     return [];
@@ -130,22 +138,87 @@ export function runsInstaller(command, cwd) {
 }
 const isSetup = (f) => HARNESS_FILES.includes(f) || ours(f);
 
-// after the tool runs; null without a snapshot, else { reasons, notes, installed, findings }.
+// The undo record of a command: for each changed file its content before and after, as git blob ids.
+// snap: the parsed snapshot; changed: the changed files; current: raw hashes of the moved files; committed: files of the commits the command made.
+// Returns { record, discarded } or null when no file content changed.
+function undoRecord(cwd, snap, { changed, current, committed, headAfter, installer }) {
+  const before = snap.files;
+  const headBefore = snap.head ?? null;
+  const moved = headBefore !== headAfter;
+  const isDir = (f) => fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isDirectory();
+  const candidates = changed.filter((f) => !isSecretFile(f) && !isDir(f));
+  // without the tree from before, a path the snapshot does not hold could not be told apart as tracked or new
+  const treeBefore = headBefore ? treeEntries(cwd, headBefore, candidates) : new Map();
+  const paths = candidates.filter((f) => treeBefore.get(f)?.mode !== '160000');
+  const rest = hashFiles(cwd, paths.filter((f) => !current.has(f)));
+  const state = paths.map((f) => {
+    const after = current.has(f) ? current.get(f) : rest.get(f);
+    const tree = treeBefore.get(f);
+    const e = f in before ? entry(before[f]) : null;
+    const was = e ? (e.h ?? null) : tree ? 'head' : null;
+    // uncommitted before: the snapshot's raw blob is not the one in the tree (under line-ending conversion a clean file may count too)
+    return { f, after, tree, e, was, dirtyBefore: was !== null && was !== 'head' && tree?.blob !== was };
+  });
+  // Tree and index blobs hold the content after git's clean filters (line endings, LFS), so the current file is
+  // compared with them by its filtered hash: one call for the files that exist and were at HEAD or uncommitted before.
+  const clean = cleanHashes(cwd, state.filter((s) => s.after !== null && (s.was === 'head' || s.dirtyBefore)).map((s) => s.f));
+  const files = {};
+  const uncommitted = [];
+  for (const { f, after, tree, e, was, dirtyBefore } of state) {
+    if (was === after || (was === 'head' && clean.get(f) === tree.blob) || (was === null && after === null)) continue;
+    if (e?.l || tree?.mode === '120000' || fs.lstatSync(path.join(cwd, f), { throwIfNoEntry: false })?.isSymbolicLink()) {
+      files[f] = { link: true };
+      continue;
+    }
+    files[f] = { before: was, after };
+    if (e?.x || (was === 'head' && tree.mode === '100755')) files[f].x = true;
+    if (dirtyBefore) uncommitted.push(f);
+    else if (moved && committed.has(f)) files[f].withHead = true;
+  }
+  if (!Object.keys(files).length) return null;
+
+  // Discarded: work that was not committed before and that git can no longer give back.
+  // It is gone, or it now equals what git holds (HEAD or the staging area), the trace of a checkout, reset, stash or restore.
+  // Setup files the installer changed are the user's own install, not lost work.
+  const candidatesForDiscard = uncommitted.filter((f) => !(installer && isSetup(f)));
+  const existing = candidatesForDiscard.filter((f) => files[f].after !== null);
+  let headNow = new Map();
+  let index = new Map();
+  if (existing.length) {
+    headNow = !moved ? treeBefore : headAfter ? treeEntries(cwd, headAfter, existing) : new Map();
+    index = indexEntries(cwd, existing);
+  }
+  const discarded = candidatesForDiscard.filter((f) => files[f].after === null
+    || (clean.get(f) != null && (clean.get(f) === headNow.get(f)?.blob || clean.get(f) === index.get(f))));
+  for (const f of discarded) files[f].discarded = true;
+  return {
+    record: { v: 1, id: snap.id, time: snap.time, session: snap.session ?? null, command: snap.command ?? '', headBefore, headAfter, files },
+    discarded,
+  };
+}
+
+// after the tool runs; null without a snapshot, else { reasons, discardReasons, notes, installed, findings, undo }.
 // The changed files are recorded for the end-of-turn check and get the fast linters now, like an Edit would.
 // command: the shell command; when it runs the codemyrules installer, its changes to the setup are listed in `installed`
 // for the user instead of sending the agent back, and every other changed file is still checked.
+// undo: { id, discarded, headMoved: { from, to } | null } when an undo record was kept, else null.
 export function checkChanges(cwd, id, sessionId, command) {
   const file = snapshotPath(cwd, id);
-  let before;
-  let head = null;
-  try { ({ head, files: before } = JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { return null; }
-  fs.rmSync(file, { force: true });
-  if (!before) return null;
+  let snap;
+  try { snap = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }
+  // the snapshot stays only when its undo record could not be written: it still holds the content from before
+  let keep = false;
+  const drop = () => { if (!keep) try { fs.rmSync(file, { force: true }); } catch { /* the sweep gets it */ } };
+  const { head = null, files: before } = snap ?? {};
+  if (!before) { drop(); return null; }
 
   const reasons = [];
+  const discardReasons = [];
   const notes = [];
   const installed = [];
   let findings = [];
+  let undo = null;
+  let settled = false;
   const installer = runsInstaller(command, cwd);
   try {
     const now = dirtyFiles(cwd) ?? new Set();
@@ -158,10 +231,24 @@ export function checkChanges(cwd, id, sessionId, command) {
     const changed = [...moved.filter((f) => current.get(f) !== entry(before[f]).h), ...[...now].filter((f) => !(f in before) && !ours(f))];
     // a commit inside the command: its files are clean now, but changed since the snapshot
     const headNow = headCommit(cwd);
-    if (head && headNow && headNow !== head) {
-      const seen = new Set(changed);
-      for (const f of committedFiles(cwd, head, headNow)) if (!seen.has(f) && !(f in before) && !ours(f)) changed.push(f);
+    const committed = new Set(head && headNow && headNow !== head ? committedFiles(cwd, head, headNow) : []);
+    const seen = new Set(changed);
+    for (const f of committed) if (!seen.has(f) && !(f in before) && !ours(f)) changed.push(f);
+
+    // the undo record, before anything else looks at the changes; a snapshot from an older version has no id and gives none
+    try {
+      const kept = snap.id ? undoRecord(cwd, snap, { changed, current, committed, headAfter: headNow, installer }) : null;
+      if (kept) {
+        writeRecord(cwd, kept.record);
+        undo = { id: snap.id, discarded: kept.discarded, headMoved: head !== headNow ? { from: head, to: headNow } : null };
+      }
+    } catch (e) {
+      keep = true;
+      notes.push(`codemyrules: could not keep an undo record (${firstLine(e)})`);
     }
+    settled = true;
+    drop();
+
     // a command that rewrites loop.json and edits a file in one go is judged by the protect list from before it too
     const loop = `${CONFIG_DIR}/loop.json`;
     let wasProtected = [];
@@ -179,11 +266,20 @@ export function checkChanges(cwd, id, sessionId, command) {
       const old = () => (f in before ? (entry(before[f]).h ? readBlob(cwd, entry(before[f]).h) : '') : readBlob(cwd, `${head ?? 'HEAD'}:./${f}`));
       const cur = () => { try { return fs.readFileSync(path.join(cwd, f), 'utf8'); } catch { return ''; } };
       const reason = protectReason(cwd, f, wasProtected.filter((p) => typeof p === 'string')) ?? contentReason(f, old, cur);
-      if (reason) reasons.push(reason.replace(/^this edit/, 'this command'));
+      if (reason) {
+        const text = reason.replace(/^this edit/, 'this command');
+        reasons.push(text);
+        if (undo?.discarded.includes(f)) discardReasons.push(text);
+      }
     }
-  } catch (e) { notes.push(skipped(e)); }
+  } catch (e) {
+    notes.push(skipped(e));
+    // failed before the undo record was kept: the snapshot stays, so restore can still find it as an unfinished one
+    if (!settled) keep = true;
+    drop();
+  }
   logAsk(cwd, reasons, 'shell');
-  return { reasons, notes, installed, findings };
+  return { reasons, discardReasons, notes, installed, findings, undo };
 }
 
 // the user-facing line for setup files the installer changed
@@ -191,10 +287,20 @@ export function checkChanges(cwd, id, sessionId, command) {
 export const installerNotice = (files) => `codemyrules: the codemyrules installer changed ${[...new Set(files.map((f) => (f.startsWith(`${CONFIG_DIR}/pkg/`) ? `${CONFIG_DIR}/pkg/` : f)))].join(', ')}.`;
 
 // what to tell the agent and the user; what: "command" or "notebook edit", tool: the harness's tool name
-export function changeBlock(what, tool, reasons) {
-  const list = reasons.map((r) => `- ${r}`).join('\n');
-  return {
-    toAgent: `codemyrules: the last ${what} made changes only the user can approve:\n${list}\nUndo them now. If you think they are needed, ask the user and show the change and why.`,
-    toUser: `codemyrules: the agent was told to undo changes made through ${tool}:\n${list}`,
-  };
+// discardReasons: the reasons whose file had uncommitted work the command discarded; undoing those would not help,
+// so the agent is told to leave them alone and the user to restore them
+export function changeBlock(what, tool, reasons, discardReasons = []) {
+  const bullets = (rs) => rs.map((r) => `- ${r}`).join('\n');
+  const undo = reasons.filter((r) => !discardReasons.includes(r));
+  const toAgent = [];
+  const toUser = [];
+  if (undo.length) {
+    toAgent.push(`codemyrules: the last ${what} made changes only the user can approve:\n${bullets(undo)}\nUndo them now. If you think they are needed, ask the user and show the change and why.`);
+    toUser.push(`codemyrules: the agent was told to undo changes made through ${tool}:\n${bullets(undo)}`);
+  }
+  if (discardReasons.length) {
+    toAgent.push(`codemyrules: the last ${what} discarded uncommitted changes only the user can approve:\n${bullets(discardReasons)}\nDo not change these files again. Tell the user, who can restore them.`);
+    toUser.push(`codemyrules: the agent was told to leave alone the files whose uncommitted changes ${tool} discarded:\n${bullets(discardReasons)}`);
+  }
+  return { toAgent: toAgent.join('\n'), toUser: toUser.join('\n') };
 }
