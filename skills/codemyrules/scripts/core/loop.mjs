@@ -2,8 +2,8 @@
 // Results are plain data; each harness adapter decides how to hand them to its agent and user.
 import fs from 'node:fs';
 import path from 'node:path';
-import { testTurn } from './tests.mjs';
-import { BUDGET_MS, FOOTER, changedLines, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
+import { isCode, isConfigChange, testTurn } from './tests.mjs';
+import { BUDGET_MS, FOOTER, TURN_TIMEOUT_SEC, changedLines, existedAt, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
 
 const firstLine = (e) => e.message.split('\n')[0];
 
@@ -61,6 +61,8 @@ export function lintFast(cwd, sessionId, files, result = { info: [], notes: [], 
 
 // the shared budget of the end-of-turn test run when no tests entry sets budgetSec
 const TEST_BUDGET_SEC = 90;
+// the most the test run may take: the hook timeout less the lint budget and 20 s for git, re-runs and the harness
+const TEST_BUDGET_MAX_SEC = TURN_TIMEOUT_SEC - BUDGET_MS.turn / 1000 - 20;
 
 // End of turn: all linters on the files edited this turn, then the tests related to them (core/tests.mjs).
 // action 'block': send the findings and failing tests back once; 'report': still failing after that retry, tell the user;
@@ -92,7 +94,9 @@ export function lintTurn(cwd, sessionId, sentBack) {
   const exists = (f) => fs.existsSync(path.join(cwd, f));
   // the linters get the changed files that exist; the tests also get the deleted ones (a deleted module has no related tests)
   const files = edited.filter((f) => changed?.has(f) && exists(f));
-  const deleted = edited.filter((f) => !exists(f));
+  // only deleted files that matter to the tests and were in the base commit: one created and deleted this turn changes nothing
+  const gone = edited.filter((f) => !exists(f) && (isCode(f) || isConfigChange(f)));
+  const deleted = changed ? existedAt(cwd, turnBase(cwd, sessionId), gone) : gone;
   if (!files.length && !deleted.length) return pass();
   let config;
   try { config = readLoopConfig(cwd); } catch (e) {
@@ -100,8 +104,12 @@ export function lintTurn(cwd, sessionId, sentBack) {
   }
   const { findings, notes, project = [] } = files.length ? runLinters(cwd, config.linters, files, BUDGET_MS.turn) : { findings: [], notes: [] };
   const mine = [...onChangedLines(findings, changed), ...project.flatMap((p) => projectFindings(p, files))];
+  const asked = Math.max(...config.tests.map((e) => e.budgetSec ?? TEST_BUDGET_SEC), 0);
+  if (asked > TEST_BUDGET_MAX_SEC && (files.some(isCode) || deleted.length || files.some(isConfigChange))) {
+    notes.push(`codemyrules: the test budget was cut to ${TEST_BUDGET_MAX_SEC} s to fit the ${TURN_TIMEOUT_SEC} s hook timeout`);
+  }
   let tests = { failures: [], notes: [], text: null };
-  try { tests = testTurn(cwd, files, deleted, Math.max(...config.tests.map((e) => e.budgetSec ?? TEST_BUDGET_SEC), 0) * 1000); } catch (e) {
+  try { tests = testTurn(cwd, files, deleted, Math.min(asked, TEST_BUDGET_MAX_SEC) * 1000); } catch (e) {
     tests.notes.push(`codemyrules: the test run failed (${firstLine(e)})`);
   }
   notes.push(...tests.notes);

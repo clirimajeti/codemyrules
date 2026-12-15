@@ -154,7 +154,7 @@ export function formatTestFailures(failures, command) {
   return lines.join('\n');
 }
 
-const isCode = (f) => CODE_EXT.includes(path.extname(f).toLowerCase()) && !isSecretFile(f);
+export const isCode = (f) => CODE_EXT.includes(path.extname(f).toLowerCase()) && !isSecretFile(f);
 const quote = (a) => (/^[\w./@:=+-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`);
 
 // the command a person or the agent runs for an entry: related to the files (project-relative), or the whole suite (files null)

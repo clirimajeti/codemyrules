@@ -294,6 +294,17 @@ export function onChangedLines(findings, changed) {
 
 // one time budget per hook run, shared by all its linters, so several linters cannot add up past the hook's own timeout
 export const BUDGET_MS = { edit: 10000, turn: 60000 };
+// the end-of-turn hook timeout install writes for every harness: the linters (BUDGET_MS.turn), then the related tests
+export const TURN_TIMEOUT_SEC = 240;
+
+// the files (relative to cwd) that exist in the commit base; one git call
+export function existedAt(cwd, base, files) {
+  if (!files.length) return [];
+  const r = git(cwd, ['cat-file', '--batch-check'], files.map((f) => `${base}:./${f}\n`).join(''));
+  if (r.status !== 0) return [];
+  const lines = r.stdout.split('\n');
+  return files.filter((f, i) => lines[i] !== undefined && !lines[i].endsWith(' missing'));
+}
 
 export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
   const findings = [];

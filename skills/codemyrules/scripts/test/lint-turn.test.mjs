@@ -304,3 +304,27 @@ test('a deleted file is still run against the tests, not linted', () => withTest
   assert.equal(fs.existsSync(path.join(dir, 'fake-argv.json')), false);
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]), ['run']);
 }));
+
+test('a test budget above what the hook timeout leaves is cut to 160 s, with a note', () => withTests([{ runner: 'vitest', cwd: '.', budgetSec: 500 }], () => ({ testResults: [] }), (dir) => {
+  edit(dir, 'a.ts', 5);
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /codemyrules: the test budget was cut to 160 s to fit the 240 s hook timeout/);
+}));
+
+test('a file created and deleted in the same turn does not run the whole suite', () => withTests(VITEST, () => ({ testResults: [] }), (dir, log) => {
+  edit(dir, 'a.ts', 5);
+  fs.writeFileSync(path.join(dir, 'src/tmp.ts'), 'x\n');
+  fs.appendFileSync(turnFile(dir), 'src/tmp.ts\n');
+  fs.rmSync(path.join(dir, 'src/tmp.ts'));
+  assert.equal(run(dir, { stop_hook_active: false }).status, 0);
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]), ['related']);
+}));
+
+test('a turn that only deleted a non-code file does not read loop.json', () => withRepo(undefined, (dir) => {
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/loop.json'), '{nope');
+  fs.appendFileSync(turnFile(dir), 'docs/gone.md\n');
+  const r = run(dir, { stop_hook_active: false });
+  assert.equal(r.status, 0);
+  assert.equal(r.stdout + r.stderr, '');
+}));

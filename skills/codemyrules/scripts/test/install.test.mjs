@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { TURN_TIMEOUT_SEC } from '../core/lib.mjs';
 import { PINNED_CLI_IN_HOOKS, codexHooks, copilotHooks, findExecutable, geminiHooks, hookEntries, mergeSettings, packageFiles, pinnedCli, runsOnWindows, treeHash, validateLoopConfig as validateOn } from '../install.mjs';
 
 // validated as on Linux unless a test names the platform: on Windows the empty fake tools below would be script shims
@@ -50,6 +51,7 @@ test('mergeSettings keeps existing keys, adds hooks, is idempotent', () => {
 
 // the end-of-turn check runs the linters and then the related tests (90 s budget by default)
 test('install writes the 240 s end-of-turn timeouts', () => {
+  assert.equal(TURN_TIMEOUT_SEC, 240);
   assert.equal(hookEntries('/pkg/cli.mjs').Stop[0].hooks[0].timeout, 240);
   assert.equal(geminiHooks('/pkg/cli.mjs', 'darwin').AfterAgent[0].hooks[0].timeout, 240000);
   assert.equal(codexHooks('/p').Stop[0].hooks[0].timeout, 240);

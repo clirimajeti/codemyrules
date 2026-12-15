@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
-import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, TURN_TIMEOUT_SEC, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 import { unfinishedNote } from './core/undo.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
@@ -49,9 +49,6 @@ const entry = (matcher, cli, hook, timeout) => ({
   ...(matcher && { matcher }),
   hooks: [{ type: 'command', command: `node "${cli}" hook ${hook}${hook === 'guard' || hook === 'shell' ? FAIL_CLOSED : ''}`, timeout }],
 });
-
-// the end-of-turn hook: the linters, then the related tests with their 90 s budget, and room for both
-const TURN_TIMEOUT_SEC = 240;
 
 export const hookEntries = (cli) => ({
   PreToolUse: [entry('Edit|Write|MultiEdit', cli, 'guard', 10), entry('Bash|NotebookEdit', cli, 'shell', 10)],
