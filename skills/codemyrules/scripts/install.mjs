@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
-import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, TURN_TIMEOUT_SEC, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, TEST_BUDGET_MAX_SEC, TURN_TIMEOUT_SEC, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 import { unfinishedNote } from './core/undo.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
@@ -309,6 +309,7 @@ function validateTests(tests, projectDir) {
     }
     if (e.args !== undefined && !isStrList(e.args)) errs.push(`${at}.args must be a list of strings`);
     if (e.budgetSec !== undefined && !(typeof e.budgetSec === 'number' && e.budgetSec > 0)) errs.push(`${at}.budgetSec must be a positive number`);
+    else if (e.budgetSec > TEST_BUDGET_MAX_SEC) errs.push(`${at}.budgetSec is ${e.budgetSec}; the most is ${TEST_BUDGET_MAX_SEC} s, what the ${TURN_TIMEOUT_SEC} s end-of-turn hook timeout leaves after the linters`);
   });
   return errs;
 }

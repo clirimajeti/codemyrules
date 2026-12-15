@@ -7,9 +7,9 @@ import { CONFIG_DIR, headCommit, isSecretFile, readLoopConfig } from './lib.mjs'
 
 export const CODE_EXT = ['.js', '.jsx', '.ts', '.tsx', '.mjs', '.cjs', '.mts', '.cts', '.vue', '.svelte'];
 
-const CONFIG_RE = /^(?:vitest\.config\..+|vitest\.workspace\..+|jest\.config\..+|package\.json|tsconfig[^/]*\.json)$/;
+const CONFIG_RE = /^(?:vitest\.config\..+|vite\.config\..+|vitest\.workspace\..+|jest\.config\..+|package\.json|tsconfig[^/]*\.json)$/;
 
-// a runner config, a package.json or a tsconfig: a change there can affect every test
+// a runner config (vitest also reads the test block of a vite config), a package.json or a tsconfig: a change there can affect every test
 export const isConfigChange = (file) => CONFIG_RE.test(String(file).split(/[\\/]/).pop());
 
 const ENTRIES = { vitest: ['node_modules', 'vitest', 'vitest.mjs'], jest: ['node_modules', 'jest', 'bin', 'jest.js'] };
@@ -29,15 +29,19 @@ export function runnerEntry(cwd, entry) {
 }
 
 // the arguments after the runner's JS entry: related files, the whole suite (files null), or one test (test)
-// -t is a regular expression matched against the full test name (suite names and test name joined by spaces)
-const exactName = (name) => `^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
+// -t is a regular expression matched against the full test name: jest joins the suite and test titles with spaces,
+// vitest with " > " (while its JSON fullName uses spaces), so with the titles both joins match
+const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const exactName = ({ name, titles }) => (Array.isArray(titles) && titles.length
+  ? `^(?:${titles.map(escape).join(' ')}|${titles.map(escape).join(' > ')})$`
+  : `^${escape(name)}$`);
 
 export function runnerArgs(entry, { files = null, outFile, test = null }) {
   const vitest = entry.runner === 'vitest';
   const out = `--outputFile=${outFile}`;
   let args;
   if (test) {
-    args = vitest ? ['run', test.file, '-t', exactName(test.name), '--reporter=json', out] : [test.file, '-t', exactName(test.name), '--passWithNoTests', '--json', out];
+    args = vitest ? ['run', test.file, '-t', exactName(test), '--reporter=json', out] : [test.file, '-t', exactName(test), '--passWithNoTests', '--json', out];
   } else if (files) {
     args = vitest ? ['related', ...files, '--run', '--reporter=json', out] : ['--findRelatedTests', ...files, '--passWithNoTests', '--json', out];
   } else {
@@ -59,10 +63,11 @@ export function runEntry(cwd, entry, opts, budgetMs) {
   const outFile = path.join(tmp, 'report.json');
   try {
     // on POSIX the runner leads a process group of its own: a timeout kills only the runner, so the group is killed after it,
-    // with the workers the runner started (on Windows they can outlive a timeout)
+    // with the workers the runner started (on Windows they can outlive a timeout). SIGKILL: a runner that ignores SIGTERM
+    // must not run past the budget.
     const group = runners.ownGroup;
     const r = spawnSync(process.execPath, [js, ...runnerArgs(entry, { ...opts, outFile })], {
-      cwd: path.resolve(cwd, entry.cwd ?? '.'), encoding: 'utf8', timeout: budgetMs, maxBuffer: 64 * 1024 * 1024, detached: group,
+      cwd: path.resolve(cwd, entry.cwd ?? '.'), encoding: 'utf8', timeout: budgetMs, killSignal: 'SIGKILL', maxBuffer: 64 * 1024 * 1024, detached: group,
     });
     if (group && r.pid) try { process.kill(-r.pid, 'SIGKILL'); } catch { /* the group is gone */ }
     const ms = Date.now() - started;
@@ -81,11 +86,14 @@ export function runEntry(cwd, entry, opts, budgetMs) {
 
 const slashed = (p) => String(p).replace(/\\/g, '/').replace(/^file:\/\//, '').replace(/\/+$/, '');
 
-// project-relative path with /, or null when the path is outside the project
+// runners report real paths, so a project folder reached through a symlink (macOS /tmp) is also compared by its real path
+const roots = (cwd) => { try { return [cwd, fs.realpathSync.native(cwd)]; } catch { return [cwd]; } };
+
+// project-relative path with /, or null when the path is outside the project; root: the project folder or its roots
 function inside(root, p) {
-  const r = slashed(root);
   const f = slashed(p);
-  return f.toLowerCase().startsWith(`${r.toLowerCase()}/`) ? f.slice(r.length + 1) : null;
+  for (const r of [root].flat().map(slashed)) if (f.toLowerCase().startsWith(`${r.toLowerCase()}/`)) return f.slice(r.length + 1);
+  return null;
 }
 
 // the first file:line of a stack that is in the project and not in node_modules
@@ -98,17 +106,20 @@ function stackLocation(root, text) {
 }
 
 // one item per failed test, and one per test file that failed without a failed test (a load error)
+// titles: the suite titles and the test title, for the re-run's -t pattern
 export function parseReport(cwd, entry, report) {
+  const root = roots(cwd);
   const items = [];
   for (const file of report?.testResults ?? []) {
-    const rel = inside(cwd, file.name) ?? slashed(file.name);
+    const rel = inside(root, file.name) ?? slashed(file.name);
     const failed = (file.assertionResults ?? []).filter((a) => a.status === 'failed');
     for (const a of failed) {
       const messages = a.failureMessages ?? [];
-      items.push({ cwd: entry.cwd ?? '.', file: rel, name: a.fullName ?? a.title ?? '', message: messages.join('\n'), at: stackLocation(cwd, messages.join('\n')) });
+      const titles = typeof a.title === 'string' ? [...(Array.isArray(a.ancestorTitles) ? a.ancestorTitles : []), a.title] : null;
+      items.push({ cwd: entry.cwd ?? '.', file: rel, name: a.fullName ?? a.title ?? '', titles, message: messages.join('\n'), at: stackLocation(root, messages.join('\n')) });
     }
     if (!failed.length && file.status === 'failed') {
-      items.push({ cwd: entry.cwd ?? '.', file: rel, name: '', message: file.message ?? '', at: stackLocation(cwd, file.message ?? '') });
+      items.push({ cwd: entry.cwd ?? '.', file: rel, name: '', message: file.message ?? '', at: stackLocation(root, file.message ?? '') });
     }
   }
   return items;
@@ -128,17 +139,21 @@ export function knownFailures(cwd) {
   }
 }
 
+// a re-run starts the runner once per failure, so only a few new failures are re-run; more are taken as real
+const MAX_RERUNS = 3;
+
 // drops known failures; a failure that passes when run alone again is flaky
 export function newFailures(cwd, entry, failures, budgetMs) {
   const known = knownFailures(cwd);
   const kept = [];
   const flaky = [];
   const deadline = Date.now() + budgetMs;
-  for (const f of failures.filter((x) => !known.set.has(failureKey(x)))) {
+  const fresh = failures.filter((x) => !known.set.has(failureKey(x)));
+  for (const f of fresh) {
     const left = deadline - Date.now();
-    if (!f.name || left <= 0) { kept.push(f); continue; }
+    if (!f.name || left <= 0 || fresh.length > MAX_RERUNS) { kept.push(f); continue; }
     const file = path.relative(path.resolve(cwd, entry.cwd ?? '.'), path.resolve(cwd, f.file)).split(path.sep).join('/');
-    const r = runEntry(cwd, entry, { test: { file, name: f.name } }, left);
+    const r = runEntry(cwd, entry, { test: { file, name: f.name, titles: f.titles } }, left);
     const again = r.report ? parseReport(cwd, entry, r.report) : null;
     const passed = (r.report?.testResults ?? []).some((file) => (file.assertionResults ?? []).some((a) => a.status === 'passed'));
     if (again && !again.length && passed) flaky.push(`${f.file} > ${f.name}`);
@@ -152,7 +167,8 @@ export function formatTestFailures(failures, command, what = "this turn's change
   const lines = [`codemyrules: tests related to ${what} fail:`];
   for (const f of failures.slice(0, 10)) {
     lines.push(f.name ? `${f.file} > ${f.name}` : f.file);
-    for (const l of f.message.split('\n').slice(0, 5)) lines.push(`  ${l}`);
+    // stack frames (mostly node_modules) are left out; the location has its own line
+    for (const l of f.message.split('\n').filter((x) => !/^\s*at /.test(x)).slice(0, 5)) lines.push(`  ${l}`);
     if (f.at) lines.push(`  at ${f.at}`);
   }
   if (failures.length > 10) lines.push(`and ${failures.length - 10} more`);

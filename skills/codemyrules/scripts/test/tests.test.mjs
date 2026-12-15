@@ -6,7 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { validateLoopConfig } from '../install.mjs';
 import { readLoopConfig } from '../core/lib.mjs';
-import { failureKey, formatTestFailures, knownFailures, newFailures, noteCodeEdits, parseReport, runEntry, runFile, runnerArgs, runnerEntry, stopBatch, takeBatchResult, testTurn } from '../core/tests.mjs';
+import { failureKey, formatTestFailures, isConfigChange, knownFailures, newFailures, noteCodeEdits, parseReport, runEntry, runFile, runnerArgs, runnerEntry, stopBatch, takeBatchResult, testTurn } from '../core/tests.mjs';
 import { spawn } from 'node:child_process';
 import { lintEdited, lintTurn } from '../core/loop.mjs';
 
@@ -553,4 +553,105 @@ test('detect --apply keeps hand-set options, entries it did not find, and a list
   assert.equal(bad.status, 1);
   assert.ok(!bad.stderr.includes('    at '));
   delete process.env.FAKE_RUNNER_SCENARIO; delete process.env.FAKE_RUNNER_LOG;
+});
+
+// review fixes
+
+test('a re-run names the test by its suite and test titles, joined by spaces (jest) or " > " (vitest)', () => {
+  const a = runnerArgs(ENTRY, { outFile: '/t/o.json', test: { file: 'a.test.ts', name: 'sum adds (two)', titles: ['sum', 'adds (two)'] } });
+  const pattern = a[a.indexOf('-t') + 1];
+  assert.equal(pattern, '^(?:sum adds \\(two\\)|sum > adds \\(two\\))$');
+  for (const full of ['sum adds (two)', 'sum > adds (two)']) assert.match(full, new RegExp(pattern));
+  assert.doesNotMatch('sum adds (two) more', new RegExp(pattern));
+});
+
+test('parseReport keeps the suite and test titles, and the re-run uses them', (t) => {
+  const items = parseReport('/w', ENTRY, { testResults: [{ name: '/w/a.test.ts', assertionResults: [
+    { status: 'failed', fullName: 'sum adds', ancestorTitles: ['sum'], title: 'adds', failureMessages: [] }] }] });
+  assert.deepEqual(items[0].titles, ['sum', 'adds']);
+  assert.equal(items[0].name, 'sum adds');
+  const dir = project(t);
+  const log = scenario(dir, { report: { testResults: [] } });
+  newFailures(dir, ENTRY, [{ ...fail('sum adds'), titles: ['sum', 'adds'] }], 10000);
+  assert.match(fs.readFileSync(log, 'utf8'), /sum > adds/);
+});
+
+test('runEntry kills a runner that ignores SIGTERM at the budget', (t) => {
+  const dir = project(t);
+  scenario(dir, { sleepMs: 5000, ignoreTerm: true });
+  const r = runEntry(dir, ENTRY, { files: ['a.ts'] }, 500);
+  assert.equal(r.timedOut, true);
+  assert.ok(r.ms < 2000, `took ${r.ms}`);
+});
+
+test('more than 3 new failures in an entry are all real: no re-run', (t) => {
+  const dir = project(t);
+  const log = scenario(dir, { report: { testResults: [{ name: 'x', assertionResults: [{ status: 'passed', fullName: 'a' }] }] } });
+  const r = newFailures(dir, ENTRY, ['a', 'b', 'c', 'd'].map((n) => fail(n)), 10000);
+  assert.equal(r.failures.length, 4);
+  assert.deepEqual(r.flaky, []);
+  assert.equal(fs.existsSync(log), false);
+});
+
+test('the report drops stack frame lines before it takes 5 lines of a message', () => {
+  const message = 'AssertionError: expected 1 to be 2\n    at Object.<anonymous> (/p/node_modules/x/index.js:1:1)\n    at /p/node_modules/y.js:2:2\nl2\nl3\nl4\nl5\nl6';
+  const out = formatTestFailures([{ ...fail('t'), message }], 'npx vitest run');
+  assert.doesNotMatch(out, /node_modules/);
+  assert.match(out, /expected 1 to be 2/);
+  assert.match(out, /l5/);
+  assert.doesNotMatch(out, /l6/);
+});
+
+test('a vite config change runs the whole suite', () => {
+  assert.equal(isConfigChange('vite.config.ts'), true);
+  assert.equal(isConfigChange('apps/web/vite.config.mjs'), true);
+  assert.equal(isConfigChange('src/vite.ts'), false);
+});
+
+test('validateLoopConfig refuses a test budget above 160 s', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-tests-'));
+  try {
+    assert.deepEqual(validateLoopConfig({ tests: [{ runner: 'vitest', cwd: '.', budgetSec: 160 }] }, dir), []);
+    const errs = validateLoopConfig({ tests: [{ runner: 'vitest', cwd: '.', budgetSec: 161 }] }, dir);
+    assert.equal(errs.length, 1);
+    assert.match(errs[0], /budgetSec.*160 s/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('parseReport matches the real paths a runner reports in a symlinked project folder', { skip: process.platform === 'win32' && 'symlinks' }, (t) => {
+  const real = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-real-')));
+  const link = `${real}-link`;
+  fs.symlinkSync(real, link);
+  t.after(() => { fs.rmSync(link, { force: true }); fs.rmSync(real, { recursive: true, force: true }); });
+  const [item] = parseReport(link, ENTRY, { testResults: [{ name: `${real}/src/a.test.ts`, assertionResults: [
+    { status: 'failed', fullName: 'a', failureMessages: [`x\n    at ${real}/src/a.test.ts:3:1`] }] }] });
+  assert.equal(item.file, 'src/a.test.ts');
+  assert.equal(item.at, 'src/a.test.ts:3');
+});
+
+test('detect leaves out a monorepo root that only hoists the runner', (t) => {
+  const dir = project(t);
+  write(dir, 'package.json', pkg({ vitest: '1' }));
+  write(dir, 'packages/a/package.json', pkg({ vitest: '1' }));
+  write(dir, 'packages/b/package.json', pkg({ vitest: '1' }));
+  const r = cmr(['detect', dir]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(!r.stdout.includes('"cwd": "."'), r.stdout);
+  for (const cwd of ['packages/a', 'packages/b']) assert.ok(r.stdout.includes(`"cwd": "${cwd}"`), r.stdout);
+  // with a runner config of its own the root has tests of its own
+  write(dir, 'vitest.config.ts', 'export default {}');
+  assert.ok(cmr(['detect', dir]).stdout.includes('"cwd": "."'));
+});
+
+test('detect --apply leaves loop.json unchanged when record fails', (t) => {
+  const dir = project(t);
+  write(dir, 'package.json', pkg({ vitest: '1' }));
+  const before = JSON.stringify({ linters: [] });
+  write(dir, '.claude/codemyrules/loop.json', before);
+  scenario(dir, { exit: 1, output: 'boom' });
+  const r = cmr(['detect', dir, '--apply']);
+  delete process.env.FAKE_RUNNER_SCENARIO; delete process.env.FAKE_RUNNER_LOG;
+  assert.equal(r.status, 1, r.stdout);
+  assert.equal(fs.readFileSync(path.join(dir, '.claude/codemyrules/loop.json'), 'utf8'), before);
+  assert.match(r.stderr, /loop\.json is unchanged/);
 });

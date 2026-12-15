@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isCode, isConfigChange, noteCodeEdits, stopBatch, takeBatchResult, testTurn } from './tests.mjs';
-import { BUDGET_MS, FOOTER, TURN_TIMEOUT_SEC, changedLines, existedAt, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
+import { BUDGET_MS, FOOTER, TEST_BUDGET_MAX_SEC, changedLines, existedAt, formatFindings, headCommit, logFindings, logRows, onChangedLines, readLoopConfig, realPath, runLinters, turnBaseFile, turnFile, turnRetryFile } from './lib.mjs';
 
 const firstLine = (e) => e.message.split('\n')[0];
 
@@ -74,8 +74,6 @@ export function lintFast(cwd, sessionId, files, result = { info: [], notes: [], 
 
 // the shared budget of the end-of-turn test run when no tests entry sets budgetSec
 const TEST_BUDGET_SEC = 90;
-// the most the test run may take: the hook timeout less the lint budget and 20 s for git, re-runs and the harness
-const TEST_BUDGET_MAX_SEC = TURN_TIMEOUT_SEC - BUDGET_MS.turn / 1000 - 20;
 
 // End of turn: all linters on the files edited this turn, then the tests related to them (core/tests.mjs).
 // action 'block': send the findings and failing tests back once; 'report': still failing after that retry, tell the user;
@@ -120,10 +118,8 @@ export function lintTurn(cwd, sessionId, sentBack) {
   const { findings, notes, project = [] } = files.length ? runLinters(cwd, config.linters, files, BUDGET_MS.turn) : { findings: [], notes: [] };
   const mine = [...onChangedLines(findings, changed), ...project.flatMap((p) => projectFindings(p, files))];
   const asked = Math.max(...config.tests.map((e) => e.budgetSec ?? TEST_BUDGET_SEC), 0);
-  if (asked > TEST_BUDGET_MAX_SEC && (files.some(isCode) || deleted.length || files.some(isConfigChange))) {
-    notes.push(`codemyrules: the test budget was cut to ${TEST_BUDGET_MAX_SEC} s to fit the ${TURN_TIMEOUT_SEC} s hook timeout`);
-  }
   let tests = { failures: [], notes: [], text: null };
+  // install refuses a budgetSec above the most; a hand-edited one is cut silently
   try { tests = testTurn(cwd, files, deleted, Math.min(asked, TEST_BUDGET_MAX_SEC) * 1000); } catch (e) {
     tests.notes.push(`codemyrules: the test run failed (${firstLine(e)})`);
   }

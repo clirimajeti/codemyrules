@@ -296,12 +296,15 @@ export function onChangedLines(findings, changed) {
 export const BUDGET_MS = { edit: 10000, turn: 60000 };
 // the end-of-turn hook timeout install writes for every harness: the linters (BUDGET_MS.turn), then the related tests
 export const TURN_TIMEOUT_SEC = 240;
+// the most the end-of-turn test run may take: the hook timeout less the lint budget and 20 s for git, re-runs and the harness
+export const TEST_BUDGET_MAX_SEC = TURN_TIMEOUT_SEC - BUDGET_MS.turn / 1000 - 20;
 
 // the files (relative to cwd) that exist in the commit base; one git call
 export function existedAt(cwd, base, files) {
   if (!files.length) return [];
   const r = git(cwd, ['cat-file', '--batch-check'], files.map((f) => `${base}:./${f}\n`).join(''));
-  if (r.status !== 0) return [];
+  // git failed: take them all as there, so the tests run the whole suite (the safe side)
+  if (r.status !== 0) return files;
   const lines = r.stdout.split('\n');
   return files.filter((f, i) => lines[i] !== undefined && !lines[i].endsWith(' missing'));
 }

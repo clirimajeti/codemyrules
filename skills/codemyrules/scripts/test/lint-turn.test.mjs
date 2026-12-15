@@ -305,11 +305,11 @@ test('a deleted file is still run against the tests, not linted', () => withTest
   assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)[0]), ['run']);
 }));
 
-test('a test budget above what the hook timeout leaves is cut to 160 s, with a note', () => withTests([{ runner: 'vitest', cwd: '.', budgetSec: 500 }], () => ({ testResults: [] }), (dir) => {
+test('a test budget above 160 s in a hand-edited loop.json is cut silently', () => withTests([{ runner: 'vitest', cwd: '.', budgetSec: 500 }], () => ({ testResults: [] }), (dir) => {
   edit(dir, 'a.ts', 5);
   const r = run(dir, { stop_hook_active: false });
   assert.equal(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /codemyrules: the test budget was cut to 160 s to fit the 240 s hook timeout/);
+  assert.doesNotMatch(r.stdout + r.stderr, /budget/);
 }));
 
 test('a file created and deleted in the same turn does not run the whole suite', () => withTests(VITEST, () => ({ testResults: [] }), (dir, log) => {

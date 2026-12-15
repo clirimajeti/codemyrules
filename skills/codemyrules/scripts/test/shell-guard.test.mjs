@@ -391,3 +391,15 @@ test('a finished batch with a failure reaches the agent as context after a comma
   assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } });
   assert.equal(around(dir, () => write(dir, 'src/b.ts', 'w();\n')), null);
 });
+
+test('with JSON output the notes go into systemMessage, so stdout stays valid JSON', (t) => {
+  const dir = repo(t);
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({
+    protect: [], linters: [{ name: 'broken', tier: 'fast', extensions: ['.ts'], format: 'eslint', command: ['node', '-e', 'console.log("not json")'] }],
+  }));
+  const text = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-run-s1.json'), JSON.stringify({ files: ['src/a.ts'], complete: true, text }));
+  const out = around(dir, () => write(dir, 'src/b.ts', 'z();\n'));
+  assert.equal(out.hookSpecificOutput.additionalContext, text);
+  assert.match(out.systemMessage, /broken failed/);
+});

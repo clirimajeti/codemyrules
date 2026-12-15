@@ -24,7 +24,8 @@ function packages(root) {
 
 const read = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
 
-// the runner of one folder, or null; and whether its config lists projects (the folder then covers its subfolders)
+// the runner of one folder, or null; whether its config lists projects (the folder then covers its subfolders);
+// configured: it has a runner config (a file or the jest key of package.json), not only the runner as a dependency
 function inspect(dir) {
   const files = fs.readdirSync(dir);
   const config = (re) => files.filter((f) => re.test(f));
@@ -38,27 +39,32 @@ function inspect(dir) {
   const projects = workspaces.length > 0
     || vitestConfigs.some((f) => /\bprojects\s*:/.test(read(path.join(dir, f))))
     || (runner === 'jest' && (Array.isArray(pkg.jest?.projects) || jestConfigs.some((f) => /\bprojects\s*:/.test(read(path.join(dir, f))))));
-  return { runner, projects };
+  return { runner, projects, configured: vitestConfigs.length + workspaces.length + jestConfigs.length > 0 || !!pkg.jest };
 }
 
+// A monorepo root that only has the runner as a (hoisted) dependency is no entry when its packages give entries:
+// it would run every package's tests without their configs.
 export function detect(root) {
   const entries = [];
   const skipped = [];
   let covered = null;
+  let bareRoot = false;
   for (const dir of packages(root)) {
     if (covered !== null && dir.startsWith(covered + path.sep)) continue;
-    const { runner, projects } = inspect(dir);
+    const { runner, projects, configured } = inspect(dir);
     if (!runner) continue;
     const cwd = path.relative(root, dir).split(path.sep).join('/') || '.';
     const entry = { runner, cwd };
     if (!runnerEntry(root, entry)) { skipped.push(`${cwd} (${runner})`); continue; }
     entries.push(entry);
     if (projects) covered = dir;
+    else if (cwd === '.' && !configured) bareRoot = true;
   }
+  if (bareRoot && entries.length > 1) entries.shift();
   return { entries, skipped };
 }
 
-// whole suite of each entry; null when a runner failed to start or ran out of time
+// whole suite of each entry; null when a runner failed to start or ran out of time (nothing is written then)
 export function record(root, entries) {
   const failures = [];
   for (const entry of entries) {
@@ -107,8 +113,11 @@ export function main(argv) {
   const next = { ...cfg, tests: merged };
   const errs = validateLoopConfig(next, root);
   if (errs.length) { console.error(`codemyrules: loop.json would be invalid:\n${errs.join('\n')}`); return 1; }
+  // record first: a runner that cannot run its suite leaves the config as it was
+  if (!record(root, merged)) { console.error(`codemyrules: ${CONFIG_DIR}/loop.json is unchanged`); return 1; }
   const tmp = `${loopFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(next, null, 2) + '\n');
   fs.renameSync(tmp, loopFile);
-  return record(root, merged) ? 0 : 1;
+  console.log(`wrote the tests entries to ${CONFIG_DIR}/loop.json`);
+  return 0;
 }

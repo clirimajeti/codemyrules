@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   FOOTER, parseHunks, unquotePath, dirtyFiles, changedLines, parseLinterOutput, onChangedLines,
-  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions, batches,
+  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions, batches, existedAt,
 } from '../core/lib.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
@@ -491,3 +491,7 @@ test('batches cut a path list by count and by total length', () => {
   assert.deepEqual(batches(['x'.repeat(9000), 'y']).map((b) => b.length), [1, 1]);
   assert.deepEqual(batches([]), []);
 });
+
+test('existedAt keeps every file when git fails, so the whole suite runs', () => withTmp((dir) => {
+  assert.deepEqual(existedAt(dir, 'HEAD', ['src/a.ts']), ['src/a.ts']);
+}));
