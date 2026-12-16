@@ -14,8 +14,18 @@ const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures',
 
 function project(t, { vitest = true, jest = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-tests-'));
-  // Windows refuses to delete a folder a finishing batch still runs in: retry
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
+  // first kill the batches a test started (Windows refuses to delete a folder a process runs in), then delete
+  t.after(() => {
+    const state = path.join(dir, '.claude/codemyrules');
+    for (const f of fs.existsSync(state) ? fs.readdirSync(state).filter((n) => /^test-batch-.*\.json$/.test(n)) : []) {
+      let pid;
+      try { pid = JSON.parse(fs.readFileSync(path.join(state, f), 'utf8')).pid; } catch { /* half written */ }
+      if (!pid) continue;
+      if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+      else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
+    }
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  });
   const put = (rel) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.copyFileSync(FAKE, path.join(dir, rel)); };
   if (vitest) put('node_modules/vitest/vitest.mjs');
   if (jest) put('node_modules/jest/bin/jest.js');
@@ -304,15 +314,6 @@ test('runEntry stops the runner and the processes it started', { skip: process.p
 // the background batch: a related run every 5 code edits, its result handed to the next edit or shell hook
 const batchState = (dir, session) => { try { return JSON.parse(fs.readFileSync(path.join(dir, `.claude/codemyrules/test-batch-${session}.json`), 'utf8')); } catch { return null; } };
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
-// kills a batch this test started, whatever the test left behind
-function killBatchAfter(t, dir, session) {
-  t.after(() => {
-    const pid = batchState(dir, session)?.pid;
-    if (!pid) return;
-    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
-    else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
-  });
-}
 async function until(fn, ms = 10000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -327,7 +328,6 @@ const complete = (dir, session) => { try { return JSON.parse(fs.readFileSync(run
 test('the 5th code edit starts one batch, and its failures reach the next edit once', async (t) => {
   // as given: a symlink (macOS /var) or a short name (Windows RUNNER~1) in the project path must not drop the edits
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { report: { testResults: [{ name: `${dir}/src/sum.test.ts`, status: 'failed', assertionResults: [{ status: 'failed', fullName: 'sum adds two', failureMessages: ['expected 3'] }] }] } });
   for (let i = 0; i < 4; i++) {
@@ -351,7 +351,6 @@ test('the 5th code edit starts one batch, and its failures reach the next edit o
 
 test('non-code edits do not count', (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   scenario(dir, { report: { testResults: [] } });
   for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['README.md', 'app.py', '.env.ts']);
@@ -366,7 +365,6 @@ test('non-code edits do not count', (t) => {
 
 test('a running batch is not started twice', async (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { sleepMs: 2000, report: { testResults: [] } });
   for (let i = 0; i < 5; i++) noteCodeEdits(dir, 's1', ['src/a.ts']);
@@ -386,7 +384,6 @@ test('a running batch is not started twice', async (t) => {
 
 test('lintTurn stops a running batch', async (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const worker = path.join(dir, 'worker.pid');
   scenario(dir, { sleepMs: 10000, childPidFile: worker });
@@ -402,7 +399,6 @@ test('lintTurn stops a running batch', async (t) => {
 
 test('a batch that died without a result is stale: its pid is never killed, and the next edit starts a new batch', async (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { report: { testResults: [] } });
   // an unrelated process in a group of its own now holds the dead batch's pid
@@ -428,7 +424,6 @@ test('a batch that died without a result is stale: its pid is never killed, and 
 
 test('parallel hooks at the 5th edit start one batch', async (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { sleepMs: 1500, report: { testResults: [] } });
   fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify({ files: ['src/a.ts'], count: 4 }));
@@ -449,7 +444,6 @@ test('parallel hooks at the 5th edit start one batch', async (t) => {
 
 test('a result that waits to be taken is not overwritten by the next batch, and is taken once', (t) => {
   const dir = project(t);
-  killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { report: { testResults: [] } });
   fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-batch-s1.json'), JSON.stringify({ files: ['src/a.ts'], count: 4 }));
