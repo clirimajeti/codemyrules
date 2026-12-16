@@ -46,7 +46,7 @@ export function batchStep(cwd, sessionId, files, info) {
 // testContext: failures of a finished background test run, for the agent as context.
 export function lintEdited(cwd, sessionId, filePath) {
   const result = { info: [], notes: [], findings: [], testContext: null };
-  const rel = path.relative(cwd, realPath(path.resolve(cwd, filePath)));
+  const rel = path.relative(realPath(cwd), realPath(path.resolve(cwd, filePath)));
   if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel)) return result;
   // record before anything below can return
   try { recordEdited(cwd, sessionId, [rel.split(path.sep).join('/')]); } catch (e) {

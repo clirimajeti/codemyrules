@@ -14,7 +14,8 @@ const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures',
 
 function project(t, { vitest = true, jest = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-tests-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  // Windows refuses to delete a folder a finishing batch still runs in: retry
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }));
   const put = (rel) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.copyFileSync(FAKE, path.join(dir, rel)); };
   if (vitest) put('node_modules/vitest/vitest.mjs');
   if (jest) put('node_modules/jest/bin/jest.js');
@@ -307,7 +308,9 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { 
 function killBatchAfter(t, dir, session) {
   t.after(() => {
     const pid = batchState(dir, session)?.pid;
-    if (pid) try { process.kill(process.platform === 'win32' ? pid : -pid, 'SIGKILL'); } catch { /* gone */ }
+    if (!pid) return;
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
+    else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
   });
 }
 async function until(fn, ms = 10000) {
@@ -322,8 +325,8 @@ async function until(fn, ms = 10000) {
 const complete = (dir, session) => { try { return JSON.parse(fs.readFileSync(runFile(dir, session), 'utf8')).complete; } catch { return false; } };
 
 test('the 5th code edit starts one batch, and its failures reach the next edit once', async (t) => {
-  // lintEdited resolves symlinks (macOS /var)
-  const dir = fs.realpathSync(project(t));
+  // as given: a symlink (macOS /var) or a short name (Windows RUNNER~1) in the project path must not drop the edits
+  const dir = project(t);
   killBatchAfter(t, dir, 's1');
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
   const log = scenario(dir, { report: { testResults: [{ name: `${dir}/src/sum.test.ts`, status: 'failed', assertionResults: [{ status: 'failed', fullName: 'sum adds two', failureMessages: ['expected 3'] }] }] } });
