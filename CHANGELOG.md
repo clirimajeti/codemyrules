@@ -5,6 +5,38 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-17
+
+### Added
+
+- Undo net: when a shell command changes the content of a file, codemyrules keeps an undo record in `.git/codemyrules/` for 24 hours.
+  When the command discards uncommitted changes (`git checkout .`, `git reset --hard`, `git stash`, `git clean`, `rm`), you get a notice with the record id and the restore command.
+  In opencode and GitHub Copilot CLI the notice goes through the agent.
+- `codemyrules restore <project-dir>` lists the undo records, and `codemyrules restore <project-dir> <id>` shows what a restore does.
+  Only `--apply` changes files; `--discarded` and `--file` select files, and `--force` overwrites newer changes.
+  Each restore keeps its own undo record first, so you can undo it.
+- When a command deleted the pinned copy of codemyrules, its snapshot is listed as unfinished and you can restore from it.
+- Test loop for JS and TS projects with vitest or jest: the end of a turn runs the tests that relate to the changed files, after the linters.
+  New failures go back to the agent in one block with the lint findings; known failures and flaky tests never block.
+- A background test run starts every 5 code edits and gives its failures to the agent as context only.
+- `codemyrules tests detect <project-dir>` finds the test runners, and `--apply` writes them to `loop.json` and records the tests that fail today.
+  `codemyrules tests record <project-dir>` records them again.
+
+### Changed
+
+- `install` writes a timeout of 240 seconds for the end-of-turn hook (before: 120), so that the linters and the tests fit in it.
+  Install again in each project to get it: `codemyrules install <project-dir> --apply`.
+
+### Fixed
+
+- The shell guard now checks a project in a subfolder of a repository; before, it skipped it.
+- An edit is no longer dropped when the project path holds a symbolic link or a Windows short name.
+
+### Known issues
+
+- An undo record does not hold files that git ignores (except the codemyrules setup and the protected files), credential files, or content that was only staged.
+- A headless pi run (`pi -p`) has no UI, so the notice about discarded changes reaches nobody; the undo record is still kept.
+
 ## [0.11.0] - 2026-12-11
 
 ### Added
