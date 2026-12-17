@@ -39,9 +39,9 @@ export async function main(input, projectDir) {
   const context = (text, lines = []) => out({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text }, ...say(lines) });
 
   if (event === 'Stop') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!input.stop_hook_active);
-    if (action === 'block') out({ decision: 'block', reason: [...notes, formatFindings(findings)].join('\n') });
-    else out(say(action === 'report' ? [...notes, stillFailing(findings)] : notes));
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!input.stop_hook_active);
+    if (action === 'block') out({ decision: 'block', reason: [...notes, toAgent].join('\n') });
+    else out(say(action === 'report' ? [...notes, stillFailing(toAgent)] : notes));
     return 0;
   }
 
@@ -51,7 +51,8 @@ export async function main(input, projectDir) {
     // no guard here, so only the lint findings of the changed files go back, not the guard's reasons
     const r = checkChanges(cwd, input.tool_use_id, session, input.tool_input?.command);
     const lines = r ? [...r.notes, ...(r.undo?.discarded.length ? [undoNotice(r.undo)] : [])] : [];
-    if (r?.findings.length) context(formatFindings(r.findings), lines);
+    const toAgent = [r?.findings.length && formatFindings(r.findings), r?.testContext].filter(Boolean).join('\n');
+    if (toAgent) context(toAgent, lines);
     else if (lines.length) out(say(lines));
     return 0;
   }
@@ -60,14 +61,17 @@ export async function main(input, projectDir) {
   const base = input.cwd ?? cwd;
   const findings = [];
   const lines = [];
+  const tests = [];
   for (const f of patchFiles(input.tool_input)) {
     const abs = path.resolve(base, f);
     if (!fs.statSync(abs, { throwIfNoEntry: false })?.isFile()) continue;
     const r = lintEdited(cwd, session, abs);
     findings.push(...r.findings);
     lines.push(...r.info, ...r.notes);
+    if (r.testContext) tests.push(r.testContext);
   }
-  if (findings.length) context(formatFindings(findings), lines);
+  const toAgent = [findings.length && formatFindings(findings), ...tests].filter(Boolean).join('\n');
+  if (toAgent) context(toAgent, lines);
   else if (lines.length) out(say(lines));
   return 0;
 }

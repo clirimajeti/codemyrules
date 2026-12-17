@@ -47,9 +47,9 @@ export async function main(input) {
   }
 
   if (event === 'AfterAgent') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!input.stop_hook_active);
-    if (action === 'block') out({ decision: 'deny', reason: [...notes, formatFindings(findings)].join('\n') });
-    else if (action === 'report') out(say([...notes, stillFailing(findings)]));
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!input.stop_hook_active);
+    if (action === 'block') out({ decision: 'deny', reason: [...notes, toAgent].join('\n') });
+    else if (action === 'report') out(say([...notes, stillFailing(toAgent)]));
     else if (notes.length) out(say(notes));
     return 0;
   }
@@ -67,7 +67,7 @@ export async function main(input) {
     if (!r) return 0;
     const notes = [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])];
     const block = r.reasons.length ? changeBlock('command', tool, r.reasons, r.discardReasons) : {};
-    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings), r.testContext].filter(Boolean).join('\n');
     const lines = [...notes, ...(block.toUser ? [block.toUser] : []), ...(r.undo?.discarded.length ? [undoNotice(r.undo)] : [])];
     if (toAgent) out({ hookSpecificOutput: { additionalContext: toAgent }, ...say(lines) });
     else if (lines.length) out(say(lines));
@@ -84,9 +84,10 @@ export async function main(input) {
     return 0;
   }
   if (event !== 'AfterTool' || input.tool_response?.error) return 0;
-  const { info, notes, findings } = lintEdited(cwd, session, edit.file);
+  const { info, notes, findings, testContext } = lintEdited(cwd, session, edit.file);
   const lines = [...info, ...notes];
-  if (findings.length) out({ hookSpecificOutput: { additionalContext: formatFindings(findings) }, ...say(lines) });
+  const toAgent = [findings.length && formatFindings(findings), testContext].filter(Boolean).join('\n');
+  if (toAgent) out({ hookSpecificOutput: { additionalContext: toAgent }, ...say(lines) });
   else if (lines.length) out(say(lines));
   return 0;
 }

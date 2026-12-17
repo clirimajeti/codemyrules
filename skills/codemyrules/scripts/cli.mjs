@@ -11,6 +11,8 @@ const USAGE = `usage: codemyrules hook <${Object.keys(HOOKS).join('|')}>   run o
        codemyrules uninstall <project-dir> [--apply]
        codemyrules status <project-dir>
        codemyrules restore <project-dir> [<id> [--discarded] [--file <path>]... [--force] [--apply]]
+       codemyrules tests detect <project-dir> [--apply]   find the test runners; with --apply write them to loop.json and record today's failures
+       codemyrules tests record <project-dir>   note the tests that fail now, so they are not reported again
        codemyrules report [<project-dir>] [--since 7d|30d|<YYYY-MM-DD>]
        codemyrules measure baseline <project-dir> [--rules <json>]
        codemyrules --version`;
@@ -26,6 +28,8 @@ if (cmd === '--version') {
   process.exitCode = (await import('./install.mjs'))[cmd](args);
 } else if (cmd === 'restore') {
   process.exitCode = (await import('./restore.mjs')).main(args);
+} else if (cmd === 'tests') {
+  process.exitCode = (await import('./tests-cmd.mjs')).main(args);
 } else if (cmd === 'report') {
   process.exitCode = (await import('./measure.mjs')).report(args);
 } else if (cmd === 'measure') {

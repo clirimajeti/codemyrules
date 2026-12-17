@@ -142,3 +142,8 @@ test('status names broken hooks, copies from 0.4 and a missing install', (t) => 
   t.after(() => fs.rmSync(empty, { recursive: true, force: true }));
   assert.match(cli(['status', empty]).stdout, /not installed/);
 });
+
+test('the usage lists the tests command', () => {
+  assert.match(cli([]).stderr, /codemyrules tests detect/);
+  assert.equal(cli(['tests']).status, 2);
+});

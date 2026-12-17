@@ -17,19 +17,24 @@ export async function main(input) {
   }
   const r = checkChanges(cwd, input.tool_use_id, input.session_id, input.tool_input?.command);
   if (!r) return 0;
-  for (const n of r.notes) console.log(n);
   const notice = [r.installed.length && installerNotice(r.installed), r.undo?.discarded.length && undoNotice(r.undo)].filter(Boolean).join('\n') || null;
+  // stdout must hold only the JSON when there is JSON, else Claude Code drops it: the notes then go to the user in systemMessage
+  const toUser = (...parts) => [...r.notes, ...parts].filter(Boolean).join('\n') || undefined;
+  // failing tests of the background run go in as extra context, never as a block
+  const context = (text) => (text ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: text } } : {});
   if (r.reasons.length || r.findings.length) {
     const what = input.tool_name === 'NotebookEdit' ? 'notebook edit' : 'command';
     const block = r.reasons.length ? changeBlock(what, input.tool_name, r.reasons, r.discardReasons) : {};
     const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
-    const systemMessage = [block.toUser, notice].filter(Boolean).join('\n') || undefined;
+    const systemMessage = toUser(block.toUser, notice);
     // after a failure the tool result is already an error, so the message goes in as extra context
     console.log(JSON.stringify(input.hook_event_name === 'PostToolUseFailure'
-      ? { hookSpecificOutput: { hookEventName: 'PostToolUseFailure', additionalContext: toAgent }, systemMessage }
-      : { decision: 'block', reason: toAgent, systemMessage }));
-  } else if (notice) {
-    console.log(JSON.stringify({ systemMessage: notice }));
+      ? { ...context([toAgent, r.testContext].filter(Boolean).join('\n')), systemMessage }
+      : { decision: 'block', reason: toAgent, ...context(r.testContext), systemMessage }));
+  } else if (notice || r.testContext) {
+    console.log(JSON.stringify({ ...context(r.testContext), systemMessage: toUser(notice) }));
+  } else {
+    for (const n of r.notes) console.log(n);
   }
   return 0;
 }

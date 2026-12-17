@@ -45,9 +45,9 @@ export async function main(input, event) {
   const tell = (lines) => { if (lines.length) process.stderr.write(lines.join('\n') + '\n'); };
 
   if (event === 'agentStop') {
-    const { action, findings, notes } = lintTurn(cwd, session, !!(input.stop_hook_active ?? input.stopHookActive));
-    if (action === 'block') { out({ decision: 'block', reason: [...notes, formatFindings(findings)].join('\n') }); return 0; }
-    if (action === 'report') { tell([...notes, stillFailing(findings)]); return 2; }
+    const { action, notes, text: toAgent } = lintTurn(cwd, session, !!(input.stop_hook_active ?? input.stopHookActive));
+    if (action === 'block') { out({ decision: 'block', reason: [...notes, toAgent].join('\n') }); return 0; }
+    if (action === 'report') { tell([...notes, stillFailing(toAgent)]); return 2; }
     tell(notes);
     return 0;
   }
@@ -61,7 +61,7 @@ export async function main(input, event) {
     tell([...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])]);
     const block = r.reasons.length ? changeBlock('command', tool, r.reasons, r.discardReasons) : {};
     if (block.toUser) tell([block.toUser]);
-    const toAgent = [block.toAgent, r.undo?.discarded.length && undoNotice(r.undo, true), r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
+    const toAgent = [block.toAgent, r.undo?.discarded.length && undoNotice(r.undo, true), r.findings.length && formatFindings(r.findings), r.testContext].filter(Boolean).join('\n');
     if (toAgent) out({ additionalContext: toAgent });
     return 0;
   }
@@ -76,9 +76,10 @@ export async function main(input, event) {
     return 0;
   }
   if (event !== 'postToolUse') return 0;
-  const { info, notes, findings } = lintEdited(cwd, session, edit.file);
+  const { info, notes, findings, testContext } = lintEdited(cwd, session, edit.file);
   tell([...info, ...notes]);
-  if (findings.length) out({ additionalContext: formatFindings(findings) });
+  const toAgent = [findings.length && formatFindings(findings), testContext].filter(Boolean).join('\n');
+  if (toAgent) out({ additionalContext: toAgent });
   return 0;
 }
 

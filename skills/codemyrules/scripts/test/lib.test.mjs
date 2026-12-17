@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   FOOTER, parseHunks, unquotePath, dirtyFiles, changedLines, parseLinterOutput, onChangedLines,
-  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions, batches,
+  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions, batches, existedAt,
 } from '../core/lib.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
@@ -223,7 +223,7 @@ test('readLoopConfig normalises wrong shapes and still throws on invalid JSON', 
     fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
     const f = path.join(dir, '.claude/codemyrules/loop.json');
     fs.writeFileSync(f, '{"protect": "x", "linters": {}}');
-    assert.deepEqual(readLoopConfig(dir), { linters: [], protect: [], weeklySummary: true });
+    assert.deepEqual(readLoopConfig(dir), { linters: [], protect: [], weeklySummary: true, tests: [] });
     fs.writeFileSync(f, '{"weeklySummary": false}');
     assert.equal(readLoopConfig(dir).weeklySummary, false);
     fs.writeFileSync(f, '{nope');
@@ -283,7 +283,7 @@ test('readLoopConfig drops malformed entries', () => {
       protect: ['a/**', 3, null, { x: 1 }],
       linters: [good, null, 'x', { name: 'n', command: 'eslint', extensions: ['.ts'] }, { name: 'm', command: ['x'] }],
     }));
-    assert.deepEqual(readLoopConfig(dir), { linters: [good], protect: ['a/**'], weeklySummary: true });
+    assert.deepEqual(readLoopConfig(dir), { linters: [good], protect: ['a/**'], weeklySummary: true, tests: [] });
   });
 });
 
@@ -491,3 +491,7 @@ test('batches cut a path list by count and by total length', () => {
   assert.deepEqual(batches(['x'.repeat(9000), 'y']).map((b) => b.length), [1, 1]);
   assert.deepEqual(batches([]), []);
 });
+
+test('existedAt keeps every file when git fails, so the whole suite runs', () => withTmp((dir) => {
+  assert.deepEqual(existedAt(dir, 'HEAD', ['src/a.ts']), ['src/a.ts']);
+}));

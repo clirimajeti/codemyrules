@@ -149,7 +149,7 @@ test('snapshots and turn files left over for a day are swept, fresh ones stay', 
   const dir = repo(t);
   const state = path.join(dir, '.claude/codemyrules');
   const old = new Date(Date.now() - 25 * 3600 * 1000);
-  for (const f of ['shell-denied.json', 'turn-crashed.txt']) {
+  for (const f of ['shell-denied.json', 'turn-crashed.txt', 'test-batch-old.json', 'test-run-old.json', 'test-run-old.json.123.tmp', 'test-batch-old.json.lock']) {
     fs.writeFileSync(path.join(state, f), '{}');
     fs.utimesSync(path.join(state, f), old, old);
   }
@@ -157,7 +157,7 @@ test('snapshots and turn files left over for a day are swept, fresh ones stay', 
   fs.writeFileSync(path.join(state, 'turn-live.txt'), 'src/a.ts\n');
   assert.equal(hook(dir, 'PreToolUse').status, 0);
   const left = fs.readdirSync(state);
-  assert.ok(!left.includes('shell-denied.json') && !left.includes('turn-crashed.txt'), left.join());
+  assert.ok(!left.some((f) => /^(shell-denied|turn-crashed|test-batch-old|test-run-old)/.test(f)), left.join());
   assert.ok(left.includes('shell-running.json') && left.includes('turn-live.txt'), left.join());
 });
 
@@ -375,4 +375,31 @@ test('snapshot entries mark executable files and symbolic links', { skip: proces
   assert.equal(files['src/a.ts']?.x, undefined);
   const cache = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/hash-cache.json'), 'utf8'));
   for (const e of Object.values(cache)) assert.deepEqual(Object.keys(e).sort(), ['h', 'k', 't']);
+});
+
+test('a file deleted through the shell is recorded for the end of the turn', (t) => {
+  const dir = repo(t);
+  around(dir, () => fs.rmSync(path.join(dir, 'src/b.ts')));
+  assert.equal(turn(dir), 'src/b.ts\n');
+});
+
+test('a finished batch with a failure reaches the agent as context after a command', (t) => {
+  const dir = repo(t);
+  const text = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-run-s1.json'), JSON.stringify({ files: ['src/a.ts'], complete: true, text }));
+  const out = around(dir, () => write(dir, 'src/b.ts', 'z();\n'));
+  assert.deepEqual(out, { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: text } });
+  assert.equal(around(dir, () => write(dir, 'src/b.ts', 'w();\n')), null);
+});
+
+test('with JSON output the notes go into systemMessage, so stdout stays valid JSON', (t) => {
+  const dir = repo(t);
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({
+    protect: [], linters: [{ name: 'broken', tier: 'fast', extensions: ['.ts'], format: 'eslint', command: ['node', '-e', 'console.log("not json")'] }],
+  }));
+  const text = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+  fs.writeFileSync(path.join(dir, '.claude/codemyrules/test-run-s1.json'), JSON.stringify({ files: ['src/a.ts'], complete: true, text }));
+  const out = around(dir, () => write(dir, 'src/b.ts', 'z();\n'));
+  assert.equal(out.hookSpecificOutput.additionalContext, text);
+  assert.match(out.systemMessage, /broken failed/);
 });

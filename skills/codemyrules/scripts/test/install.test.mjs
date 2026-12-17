@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { PINNED_CLI_IN_HOOKS, findExecutable, geminiHooks, hookEntries, mergeSettings, packageFiles, pinnedCli, runsOnWindows, treeHash, validateLoopConfig as validateOn } from '../install.mjs';
+import { TURN_TIMEOUT_SEC } from '../core/lib.mjs';
+import { PINNED_CLI_IN_HOOKS, codexHooks, copilotHooks, findExecutable, geminiHooks, hookEntries, mergeSettings, packageFiles, pinnedCli, runsOnWindows, treeHash, validateLoopConfig as validateOn } from '../install.mjs';
 
 // validated as on Linux unless a test names the platform: on Windows the empty fake tools below would be script shims
 const validateLoopConfig = (cfg, dir, opts = { platform: 'linux' }) => validateOn(cfg, dir, opts);
@@ -48,9 +49,18 @@ test('mergeSettings keeps existing keys, adds hooks, is idempotent', () => {
   assert.equal(HOOKS.Stop[0].matcher, undefined);
 });
 
+// the end-of-turn check runs the linters and then the related tests (90 s budget by default)
+test('install writes the 240 s end-of-turn timeouts', () => {
+  assert.equal(TURN_TIMEOUT_SEC, 240);
+  assert.equal(hookEntries('/pkg/cli.mjs').Stop[0].hooks[0].timeout, 240);
+  assert.equal(geminiHooks('/pkg/cli.mjs', 'darwin').AfterAgent[0].hooks[0].timeout, 240000);
+  assert.equal(codexHooks('/p').Stop[0].hooks[0].timeout, 240);
+  assert.equal(JSON.parse(copilotHooks('/p')).hooks.agentStop[0].timeoutSec, 240);
+});
+
 test('each hook entry has an explicit timeout in seconds', () => {
   const t = (e) => HOOKS[e][0].hooks[0].timeout;
-  assert.deepEqual([t('PreToolUse'), t('PostToolUse'), t('Stop')], [10, 30, 120]);
+  assert.deepEqual([t('PreToolUse'), t('PostToolUse'), t('Stop')], [10, 30, 240]);
 });
 
 test('the shell guard runs before and after Bash and NotebookEdit', () => {
@@ -511,7 +521,7 @@ test('geminiHooks: four events, ms timeouts, fail-closed BeforeTool for each she
   assert.equal(h.BeforeTool[0].matcher, 'write_file|replace|run_shell_command');
   assert.equal(h.AfterTool[0].matcher, 'write_file|replace|run_shell_command');
   assert.equal(h.AfterAgent[0].matcher, undefined);
-  assert.deepEqual([h.BeforeTool, h.AfterTool, h.AfterAgent].map((e) => e[0].hooks[0].timeout), [10000, 30000, 120000]);
+  assert.deepEqual([h.BeforeTool, h.AfterTool, h.AfterAgent].map((e) => e[0].hooks[0].timeout), [10000, 30000, 240000]);
   assert.equal(h.AfterTool[0].hooks[0].command, "node '/p/it'\\''s here/cli.mjs' hook gemini");
   assert.match(h.BeforeTool[0].hooks[0].command, / \|\| \{ echo .*exit 2; \}$/);
   const w = geminiHooks("C:\\p\\it's\\cli.mjs", 'win32');

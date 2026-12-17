@@ -145,3 +145,16 @@ test('a command that discards uncommitted work tells the user how to restore', a
   const { after } = await call('shell', { command: 'git checkout .' }, { apply: () => spawnSync('git', ['checkout', '.'], { cwd: dir }) });
   assert.match(after.result.content.at(-1).text, /Tell the user they can get them back with: codemyrules restore \. [0-9a-f]{6}/);
 });
+
+// a finished background batch, as tests-batch.mjs leaves it
+const BATCH_TEXT = "codemyrules: tests related to this turn's changes fail:\nsrc/sum.test.ts > sum adds two";
+const finishedBatch = (dir, session) => fs.writeFileSync(path.join(dir, `.claude/codemyrules/test-run-${session}.json`), JSON.stringify({ files: ['src/a.ts'], complete: true, text: BATCH_TEXT }));
+
+test('a finished batch with a failure reaches the agent as context', async (t) => {
+  const { dir, edit } = await setup(t);
+  finishedBatch(dir, 's1');
+  const { ask, after } = await edit('src/a.ts', 5);
+  assert.equal(ask.effect, 'allow');
+  assert.equal(after.result.content[0].text, 'ok');
+  assert.equal(after.result.content.at(-1).text, BATCH_TEXT);
+});

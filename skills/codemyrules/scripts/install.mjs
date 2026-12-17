@@ -5,7 +5,7 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
-import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, TEST_BUDGET_MAX_SEC, TURN_TIMEOUT_SEC, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
 import { unfinishedNote } from './core/undo.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
@@ -54,7 +54,7 @@ export const hookEntries = (cli) => ({
   PreToolUse: [entry('Edit|Write|MultiEdit', cli, 'guard', 10), entry('Bash|NotebookEdit', cli, 'shell', 10)],
   PostToolUse: [entry('Edit|Write|MultiEdit', cli, 'edited', 30), entry('Bash|NotebookEdit', cli, 'shell', 30)],
   PostToolUseFailure: [entry('Bash|NotebookEdit', cli, 'shell', 30)],
-  Stop: [entry(undefined, cli, 'turn', 120)],
+  Stop: [entry(undefined, cli, 'turn', TURN_TIMEOUT_SEC)],
   SessionStart: [entry('startup', cli, 'start', 10)],
 });
 
@@ -67,7 +67,7 @@ export function geminiHooks(cli, platform = process.platform) {
   const failClosed = platform === 'win32' ? `; if ($LASTEXITCODE -ne 0) { [Console]::Error.WriteLine(${quoteArg(UNRUNNABLE, platform)}); exit 2 }` : FAIL_CLOSED;
   const hook = (matcher, timeout, suffix = '') => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command: command + suffix, timeout }] }];
   const tools = 'write_file|replace|run_shell_command';
-  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, 120000), SessionStart: hook('startup', 10000) };
+  return { BeforeTool: hook(tools, 10000, failClosed), AfterTool: hook(tools, 30000), AfterAgent: hook(undefined, TURN_TIMEOUT_SEC * 1000), SessionStart: hook('startup', 10000) };
 }
 
 // Codex hooks: the lint loop only, no guard (a Codex PreToolUse hook cannot ask the user).
@@ -77,7 +77,7 @@ export function geminiHooks(cli, platform = process.platform) {
 export function codexHooks(projectDir) {
   const command = `node "${pinnedCli(projectDir)}" hook codex "${projectDir}"`;
   const hook = (matcher, timeout, extra) => [{ ...(matcher && { matcher }), hooks: [{ type: 'command', command, timeout, ...extra }] }];
-  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30, { additionalContextLimit: 0 }), Stop: hook(undefined, 120) };
+  return { PreToolUse: hook('^Bash$', 10), PostToolUse: hook('^(apply_patch|Bash)$', 30, { additionalContextLimit: 0 }), Stop: hook(undefined, TURN_TIMEOUT_SEC) };
 }
 
 // a hook command codemyrules wrote: a copied script (before the npm package) or the CLI, wherever it was installed
@@ -121,7 +121,7 @@ export const copilotHooks = (projectDir) => {
     preToolUse: hook('preToolUse', 'edit|create|bash|powershell', 10),
     postToolUse: hook('postToolUse', 'edit|create|bash|powershell', 30),
     postToolUseFailure: hook('postToolUseFailure', 'bash|powershell', 30),
-    agentStop: hook('agentStop', undefined, 120),
+    agentStop: hook('agentStop', undefined, TURN_TIMEOUT_SEC),
   } }, null, 2) + '\n';
 };
 
@@ -294,12 +294,33 @@ const packageRunner = ([cmd, sub]) =>
     : (cmd === 'npm' && sub === 'exec') || ((cmd === 'pnpm' || cmd === 'yarn') && sub === 'dlx') ? `${cmd} ${sub}` : null;
 
 // The hooks silently skip malformed entries, so a broken config must be refused here, before anything is installed.
+function validateTests(tests, projectDir) {
+  if (!Array.isArray(tests)) return ['tests must be a list'];
+  const errs = [];
+  tests.forEach((e, i) => {
+    const at = `tests[${i}]`;
+    if (!e || typeof e !== 'object' || Array.isArray(e)) return errs.push(`${at} must be an object`);
+    if (!['vitest', 'jest'].includes(e.runner)) errs.push(`${at}.runner is "${e.runner}", expected vitest or jest`);
+    if (typeof e.cwd !== 'string' || !e.cwd) errs.push(`${at}.cwd must be a path relative to the project root`);
+    else {
+      const abs = path.resolve(projectDir, e.cwd);
+      const rel = path.relative(projectDir, abs);
+      if (rel === '..' || rel.startsWith('..' + path.sep) || path.isAbsolute(rel) || !fs.statSync(abs, { throwIfNoEntry: false })?.isDirectory()) errs.push(`${at}.cwd "${e.cwd}" is not a folder in the project`);
+    }
+    if (e.args !== undefined && !isStrList(e.args)) errs.push(`${at}.args must be a list of strings`);
+    if (e.budgetSec !== undefined && !(typeof e.budgetSec === 'number' && e.budgetSec > 0)) errs.push(`${at}.budgetSec must be a positive number`);
+    else if (e.budgetSec > TEST_BUDGET_MAX_SEC) errs.push(`${at}.budgetSec is ${e.budgetSec}; the most is ${TEST_BUDGET_MAX_SEC} s, what the ${TURN_TIMEOUT_SEC} s end-of-turn hook timeout leaves after the linters`);
+  });
+  return errs;
+}
+
 export function validateLoopConfig(cfg, projectDir, { platform = process.platform, env = process.env } = {}) {
   const errs = [];
-  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters" and "protect"'];
-  for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect" and "weeklySummary")`);
+  if (!cfg || typeof cfg !== 'object' || Array.isArray(cfg)) return ['the config must be a JSON object with "linters", "protect" and "tests"'];
+  for (const k of Object.keys(cfg)) if (!['linters', 'protect', 'weeklySummary', 'tests'].includes(k)) errs.push(`unknown key "${k}" (expected "linters", "protect", "weeklySummary" and "tests")`);
   if (cfg.weeklySummary !== undefined && typeof cfg.weeklySummary !== 'boolean') errs.push('weeklySummary must be true or false');
   if (cfg.protect !== undefined && !isStrList(cfg.protect)) errs.push('protect must be a list of path patterns (strings)');
+  if (cfg.tests !== undefined) errs.push(...validateTests(cfg.tests, projectDir));
   if (cfg.linters !== undefined && !Array.isArray(cfg.linters)) return [...errs, 'linters must be a list'];
   (cfg.linters ?? []).forEach((l, i) => {
     const at = `linters[${i}]`;

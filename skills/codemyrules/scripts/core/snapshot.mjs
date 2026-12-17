@@ -7,7 +7,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { contentReason, logAsk, protectReason } from './checks.mjs';
 import { CONFIG_DIR, HARNESS_FILES, cleanHashes, committedFiles, dirtyFiles, hashFiles, headCommit, indexEntries, isSecretFile, matchesPattern, readBlob, readLoopConfig, statKey, treeEntries } from './lib.mjs';
-import { lintFast, recordEdited } from './loop.mjs';
+import { batchStep, lintFast, recordEdited } from './loop.mjs';
 import { projectKey, stateDir, writeRecord } from './undo.mjs';
 
 // Snapshots live in the work tree's git folder (stateDir), so a command that deletes the setup folder
@@ -39,12 +39,13 @@ function setupFiles(cwd) {
 // A snapshot whose tool never finished (the user denied it, the session crashed) and a turn that never
 // reached its end-of-turn check leave their file behind; a day old is long past any real tool call or turn.
 // Undo records are kept for a day too (KEEP_MS), and a .tmp file is a write that never got to its rename.
+// The background test batch's state, result, lock, .tmp and .taken files go the same way.
 const STALE_MS = 24 * 3600 * 1000;
 function sweep(cwd) {
   for (const dir of [path.join(cwd, CONFIG_DIR), stateDir(cwd)].filter(Boolean)) {
     let names = [];
     try { names = fs.readdirSync(dir); } catch { continue; }
-    for (const n of names.filter((f) => /^(?:shell-.*\.json|undo-.*\.json(?:\.tmp)?|turn-.*\.(?:txt|base|retry))$/.test(f))) {
+    for (const n of names.filter((f) => /^(?:shell-.*\.json|undo-.*\.json(?:\.tmp)?|turn-.*\.(?:txt|base|retry)|test-(?:batch|run)-.*\.json(?:\..+)?)$/.test(f))) {
       const p = path.join(dir, n);
       try { if (Date.now() - fs.statSync(p).mtimeMs > STALE_MS) fs.rmSync(p, { force: true }); } catch { /* gone already */ }
     }
@@ -197,7 +198,8 @@ function undoRecord(cwd, snap, { changed, current, committed, headAfter, install
   };
 }
 
-// after the tool runs; null without a snapshot, else { reasons, discardReasons, notes, installed, findings, undo }.
+// after the tool runs; null without a snapshot, else { reasons, discardReasons, notes, installed, findings, undo, testContext }.
+// testContext: failures of a finished background test run, for the agent as context (never a block), or null.
 // The changed files are recorded for the end-of-turn check and get the fast linters now, like an Edit would.
 // command: the shell command; when it runs the codemyrules installer, its changes to the setup are listed in `installed`
 // for the user instead of sending the agent back, and every other changed file is still checked.
@@ -217,6 +219,7 @@ export function checkChanges(cwd, id, sessionId, command) {
   const notes = [];
   const installed = [];
   let findings = [];
+  let testContext = null;
   let undo = null;
   let settled = false;
   const installer = runsInstaller(command, cwd);
@@ -254,10 +257,13 @@ export function checkChanges(cwd, id, sessionId, command) {
     let wasProtected = [];
     try { wasProtected = entry(before[loop]).h ? JSON.parse(readBlob(cwd, entry(before[loop]).h)).protect ?? [] : []; } catch { /* unreadable before: the current list decides */ }
     if (!Array.isArray(wasProtected)) wasProtected = [];
-    const code = changed.filter((f) => !setup.has(f) && !ours(f) && fs.existsSync(path.join(cwd, f)));
-    try { recordEdited(cwd, sessionId, code); } catch (e) {
+    // the end of the turn gets the deleted files too (they make the test run take the whole suite); the linters only the rest
+    const turn = changed.filter((f) => !setup.has(f) && !ours(f));
+    const code = turn.filter((f) => fs.existsSync(path.join(cwd, f)));
+    try { recordEdited(cwd, sessionId, turn); } catch (e) {
       notes.push(`codemyrules: could not record the changed files (${firstLine(e)})`);
     }
+    testContext = batchStep(cwd, sessionId, code, notes);
     const lint = lintFast(cwd, sessionId, code);
     notes.push(...lint.info, ...lint.notes);
     findings = lint.findings;
@@ -279,7 +285,7 @@ export function checkChanges(cwd, id, sessionId, command) {
     drop();
   }
   logAsk(cwd, reasons, 'shell');
-  return { reasons, discardReasons, notes, installed, findings, undo };
+  return { reasons, discardReasons, notes, installed, findings, undo, testContext };
 }
 
 // the user-facing line for setup files the installer changed

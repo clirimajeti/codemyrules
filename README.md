@@ -20,6 +20,10 @@ codemyrules finds the conventions your code and docs already state, writes them 
 - **Whole stack** - ESLint or oxlint for JavaScript, TypeScript, Vue and Svelte (Biome not yet); ast-grep or your existing linter for Java, Kotlin, Python, Go, C#, PHP, Rust and Ruby; PSScriptAnalyzer for PowerShell.
 - **Slimmer agent docs** - every doc line a new rule covers can be deleted, shortened to a pointer, or kept.
 - **Silent feedback loop** - the agent sees a broken rule seconds after it writes the code, not days later in review; a passing check costs no tokens.
+- **Tests** - for JS and TS projects with vitest or jest, the end of a turn runs the tests that relate to the changed files, after the linters.
+  Known failures and flaky tests never block.
+  A background run every 5 code edits reports as context only.
+  Set it up with `codemyrules tests detect . --apply`, see [the Tests section](skills/codemyrules/references/feedback-loop.md#tests).
 - **A smaller model is enough** - in our benchmark, Haiku with rules broke no convention in 104 runs; Sonnet without rules broke one in 40 of 200 runs, at ten times the cost (exploratory, [details](#a-smaller-model-with-rules)).
 - **Asks first** - no rule, config change, doc edit, hook or baseline is written without your yes.
 

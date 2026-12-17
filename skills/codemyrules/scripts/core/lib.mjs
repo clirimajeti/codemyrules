@@ -294,6 +294,20 @@ export function onChangedLines(findings, changed) {
 
 // one time budget per hook run, shared by all its linters, so several linters cannot add up past the hook's own timeout
 export const BUDGET_MS = { edit: 10000, turn: 60000 };
+// the end-of-turn hook timeout install writes for every harness: the linters (BUDGET_MS.turn), then the related tests
+export const TURN_TIMEOUT_SEC = 240;
+// the most the end-of-turn test run may take: the hook timeout less the lint budget and 20 s for git, re-runs and the harness
+export const TEST_BUDGET_MAX_SEC = TURN_TIMEOUT_SEC - BUDGET_MS.turn / 1000 - 20;
+
+// the files (relative to cwd) that exist in the commit base; one git call
+export function existedAt(cwd, base, files) {
+  if (!files.length) return [];
+  const r = git(cwd, ['cat-file', '--batch-check'], files.map((f) => `${base}:./${f}\n`).join(''));
+  // git failed: take them all as there, so the tests run the whole suite (the safe side)
+  if (r.status !== 0) return files;
+  const lines = r.stdout.split('\n');
+  return files.filter((f, i) => lines[i] !== undefined && !lines[i].endsWith(' missing'));
+}
 
 export function runLinters(cwd, linters, files, budget = BUDGET_MS.edit) {
   const findings = [];
@@ -415,6 +429,10 @@ export function readLoopConfig(cwd) {
       && (l.exclude === undefined || (Array.isArray(l.exclude) && l.exclude.every((p) => typeof p === 'string')))),
     protect: list(raw?.protect).filter((p) => typeof p === 'string'),
     weeklySummary: raw?.weeklySummary !== false,
+    tests: list(raw?.tests).filter((e) => e && typeof e === 'object' && ['vitest', 'jest'].includes(e.runner) && typeof e.cwd === 'string' && e.cwd
+      && !path.isAbsolute(e.cwd) && !/^\.\.(?:[\\/]|$)/.test(path.normalize(e.cwd))
+      && (e.args === undefined || (Array.isArray(e.args) && e.args.every((a) => typeof a === 'string')))
+      && (e.budgetSec === undefined || (typeof e.budgetSec === 'number' && e.budgetSec > 0))),
   };
 }
 
