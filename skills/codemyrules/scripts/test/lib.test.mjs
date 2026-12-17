@@ -6,7 +6,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import {
   FOOTER, parseHunks, unquotePath, dirtyFiles, changedLines, parseLinterOutput, onChangedLines,
-  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions,
+  runLinters, formatFindings, logFindings, matchesPattern, readLoopConfig, isSecretFile, splitOptions, batches,
 } from '../core/lib.mjs';
 
 const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-'));
@@ -476,4 +476,18 @@ test('runLinters: {files-joined}, {files-comma} and {report}, exclude, and the r
     // the temporary report folders are gone
     assert.equal(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('codemyrules-')).every((n) => !fs.existsSync(path.join(os.tmpdir(), n, 'report'))), true);
   });
+});
+
+test('batches cut a path list by count and by total length', () => {
+  const short = Array.from({ length: 450 }, (_, i) => `f${i}`);
+  assert.deepEqual(batches(short).map((b) => b.length), [200, 200, 50]);
+  // deep monorepo paths: 100 paths of about 300 characters each stay under about 8000 characters a batch
+  const deep = Array.from({ length: 100 }, (_, i) => `${'packages/very-deep-folder/'.repeat(11)}file-${i}.ts`);
+  const cut = batches(deep);
+  assert.deepEqual(cut.flat(), deep);
+  assert.ok(cut.length > 1);
+  for (const b of cut) assert.ok(b.join(' ').length <= 8000, String(b.join(' ').length));
+  // one path longer than the limit still gets its own batch
+  assert.deepEqual(batches(['x'.repeat(9000), 'y']).map((b) => b.length), [1, 1]);
+  assert.deepEqual(batches([]), []);
 });

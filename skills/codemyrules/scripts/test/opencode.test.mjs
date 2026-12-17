@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { snapshot } from './undo-helpers.mjs';
 import plugin, { patchEdit, toEdit } from '../opencode.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-eslint.mjs');
@@ -128,4 +129,19 @@ test('without loop.json the plugin does nothing', async (t) => {
   assert.equal(after.result.content.length, 1);
   await on('session.experimental.idle', { sessionID: 's1', background: [] });
   assert.equal(sent.length, 0);
+});
+
+test('the shell snapshot keeps the command', async (t) => {
+  const { dir, on } = await setup(t);
+  await on('tool.execute.before', { tool: 'shell', sessionID: 's1', id: 'c1', input: { command: 'echo' } });
+  const s = snapshot(dir);
+  assert.equal(s.command, 'echo');
+  assert.equal(s.session, 's1');
+});
+
+test('a command that discards uncommitted work tells the user how to restore', async (t) => {
+  const { dir, call } = await setup(t);
+  fs.appendFileSync(path.join(dir, 'src/a.ts'), 'more();\n');
+  const { after } = await call('shell', { command: 'git checkout .' }, { apply: () => spawnSync('git', ['checkout', '.'], { cwd: dir }) });
+  assert.match(after.result.content.at(-1).text, /Tell the user they can get them back with: codemyrules restore \. [0-9a-f]{6}/);
 });

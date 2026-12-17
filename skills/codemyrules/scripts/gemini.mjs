@@ -11,6 +11,7 @@ import { checkEdit } from './core/checks.mjs';
 import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { changeBlock, checkChanges, installerNotice, takeSnapshot } from './core/snapshot.mjs';
+import { undoNotice } from './core/undo.mjs';
 import { weeklyLine } from './measure.mjs';
 
 export const EDIT_TOOLS = ['write_file', 'replace'];
@@ -56,7 +57,7 @@ export async function main(input) {
   if (tool === SHELL_TOOL) {
     const id = snapshotId(session, args.command);
     if (event === 'BeforeTool') {
-      const notes = takeSnapshot(cwd, id);
+      const notes = takeSnapshot(cwd, id, { command: args.command, session });
       if (notes.length) out(say(notes));
       return 0;
     }
@@ -65,9 +66,9 @@ export async function main(input) {
     const r = checkChanges(cwd, id, session, args.command);
     if (!r) return 0;
     const notes = [...r.notes, ...(r.installed.length ? [installerNotice(r.installed)] : [])];
-    const block = r.reasons.length ? changeBlock('command', tool, r.reasons) : {};
+    const block = r.reasons.length ? changeBlock('command', tool, r.reasons, r.discardReasons) : {};
     const toAgent = [block.toAgent, r.findings.length && formatFindings(r.findings)].filter(Boolean).join('\n');
-    const lines = [...notes, ...(block.toUser ? [block.toUser] : [])];
+    const lines = [...notes, ...(block.toUser ? [block.toUser] : []), ...(r.undo?.discarded.length ? [undoNotice(r.undo)] : [])];
     if (toAgent) out({ hookSpecificOutput: { additionalContext: toAgent }, ...say(lines) });
     else if (lines.length) out(say(lines));
     return 0;

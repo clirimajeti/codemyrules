@@ -6,6 +6,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import * as arch from './core/archformats.mjs';
 import * as psa from './core/psscriptanalyzer.mjs';
 import { CODEX_HOOKS, CONFIG_DIR, COPILOT_HOOKS, GEMINI_SETTINGS, OPENCODE_PLUGIN, PI_EXTENSION, SETTINGS_FILE, isMain, readLoopConfig, splitOptions } from './core/lib.mjs';
+import { unfinishedNote } from './core/undo.mjs';
 
 // what versions before the npm package copied into the project; an install over them removes them
 const COPIED = ['lib.mjs', 'secret-patterns.json', 'guard.mjs', 'shell-guard.mjs', 'lint-edited.mjs', 'lint-turn.mjs', 'core'];
@@ -356,6 +357,11 @@ export function validateLoopConfig(cfg, projectDir, { platform = process.platfor
   return errs;
 }
 
+// the unfinished-snapshot line for the project folder (its real path, as the hooks key it), or null
+function snapshotNote(projectDir) {
+  try { return projectDir && fs.existsSync(projectDir) ? unfinishedNote(fs.realpathSync.native(projectDir)) : null; } catch { return null; }
+}
+
 // args: the command-line arguments after the script name; returns the exit code
 export function main(argv) {
   const args = splitOptions(argv);
@@ -369,6 +375,9 @@ export function main(argv) {
   const cfgPath = ci >= 0 ? args[ci + 1] : installed && fs.existsSync(installed) ? installed : undefined;
   if (!projectDir || !cfgPath) {
     console.error(`usage: install.mjs <project-dir> --config <loop.json> [--harness ${HARNESSES.join(',')}] [--cli <cli.mjs>] [--apply]\n       install.mjs <project-dir> [--apply]   (reinstall, keeping the installed loop.json and harnesses)`);
+    // after `rm -rf .claude` there is no loop.json to reinstall with: restore brings it back first
+    const note = snapshotNote(projectDir);
+    if (note) console.error(note);
     return 2;
   }
   // any folder inside a work tree: a monorepo package is a project of its own
@@ -423,7 +432,11 @@ export function main(argv) {
     console.error(`codemyrules: ${problem} Nothing written.`);
     return 1;
   }
-  return carryOut(plan(projectDir, cfg, cli, harnesses), apply);
+  // read before the plan is carried out: the install's own writes would make its own command's snapshot look unfinished
+  const note = snapshotNote(projectDir);
+  const code = carryOut(plan(projectDir, cfg, cli, harnesses), apply);
+  if (note) console.log(note);
+  return code;
 }
 
 // print the plan, and with apply carry it out

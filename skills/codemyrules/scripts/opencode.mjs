@@ -10,6 +10,7 @@ import { checkEdit } from './core/checks.mjs';
 import { CONFIG_DIR, formatFindings } from './core/lib.mjs';
 import { lintEdited, lintTurn } from './core/loop.mjs';
 import { changeBlock, checkChanges, takeSnapshot } from './core/snapshot.mjs';
+import { undoNotice } from './core/undo.mjs';
 
 // opencode's edit and write input as the harness-neutral edit checkEdit takes, or null for other tools
 export function toEdit(tool, input = {}) {
@@ -61,7 +62,7 @@ export default {
 
     await ctx.tool.hook('execute.before', (e) => {
       if (!installed()) return;
-      if (e.tool === 'shell') return void takeSnapshot(cwd, e.id);
+      if (e.tool === 'shell') return void takeSnapshot(cwd, e.id, { command: e.input?.command, session: e.sessionID });
       const edit = toEdit(e.tool, e.input);
       if (edit) edits.set(e.id, edit);
     });
@@ -86,7 +87,8 @@ export default {
       if (e.tool === 'shell') {
         // a failed command can still have changed files, so a failure is checked too
         const r = checkChanges(cwd, e.id, e.sessionID, e.input?.command);
-        if (r?.reasons.length) say.push(changeBlock('command', 'shell', r.reasons).toAgent);
+        if (r?.reasons.length) say.push(changeBlock('command', 'shell', r.reasons, r.discardReasons).toAgent);
+        if (r?.undo?.discarded.length) say.push(undoNotice(r.undo, true));
         if (r?.findings.length) say.push(formatFindings(r.findings));
       } else if (e.status === 'completed') {
         for (const f of files.filter((f) => fs.statSync(path.resolve(cwd, f), { throwIfNoEntry: false })?.isFile())) {

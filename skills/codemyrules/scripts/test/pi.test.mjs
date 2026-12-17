@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { snapshot } from './undo-helpers.mjs';
 import codemyrules, { toEdit } from '../pi.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-eslint.mjs');
@@ -117,4 +118,23 @@ test('without loop.json the extension does nothing', async (t) => {
   const { dir, edit } = setup(t);
   fs.rmSync(path.join(dir, '.claude/codemyrules/loop.json'));
   assert.deepEqual(await edit('src/a.ts', 2), { call: undefined, result: undefined });
+});
+
+test('the shell snapshot keeps the command', async (t) => {
+  const { dir, on } = setup(t);
+  const input = { command: 'echo "// eslint-disable-next-line" >> src/a.ts' };
+  await on('tool_call', { toolName: 'bash', toolCallId: 'b1', input });
+  const s = snapshot(dir);
+  assert.equal(s.command, input.command);
+  assert.equal(s.session, 's1');
+});
+
+test('a command that discards uncommitted work tells the user how to restore', async (t) => {
+  const { dir, on, told } = setup(t);
+  const input = { command: 'git checkout .' };
+  fs.appendFileSync(path.join(dir, 'src/a.ts'), 'more();\n');
+  await on('tool_call', { toolName: 'bash', toolCallId: 'd1', input });
+  spawnSync('git', ['checkout', '.'], { cwd: dir });
+  await on('tool_result', { toolName: 'bash', toolCallId: 'd1', input, content: [], isError: false });
+  assert.match(told.at(-1), /discarded uncommitted changes in 1 file.*To get them back/);
 });

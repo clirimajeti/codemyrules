@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { snapshot } from './undo-helpers.mjs';
 
 const SCRIPT = path.join(import.meta.dirname, '..', 'shell-guard.mjs');
 
@@ -88,8 +89,10 @@ test('a file that was already dirty is compared with its state before the comman
   write(dir, 'src/a.ts', 'x(); // eslint-disable-line\n'); // the user's own uncommitted change
   assert.equal(around(dir, () => write(dir, 'src/a.ts', 'x(); // eslint-disable-line\nmore();\n')), null);
   assert.equal(turn(dir), 'src/a.ts\n');
-  // reverting a file to HEAD is a change, and adds nothing
-  assert.equal(around(dir, () => write(dir, 'src/a.ts', 'x();\n')), null);
+  // reverting a file to HEAD discards the uncommitted work: nothing to undo, but the user is told
+  const out = around(dir, () => write(dir, 'src/a.ts', 'x();\n'));
+  assert.equal(out.decision, undefined);
+  assert.match(out.systemMessage, /discarded uncommitted changes in 1 file: src\/a\.ts/);
 });
 
 test('a command that changes nothing is silent and records nothing', (t) => {
@@ -330,4 +333,46 @@ test('a file a Python script changes gets the same check', (t) => {
   });
   assert.match(out.reason, /src\/a\.ts:2.*fake error/s);
   assert.equal(turn(dir), 'src/a.ts\n');
+});
+
+test('in a project inside a repository subfolder, a suppression added through the shell blocks', (t) => {
+  const root = repo(t);
+  const dir = path.join(root, 'apps/web');
+  // the fixture has its own loop.json at the root, which would hide a path read from the wrong folder
+  fs.rmSync(path.join(root, '.claude'), { recursive: true });
+  fs.mkdirSync(path.join(dir, 'src'), { recursive: true });
+  fs.mkdirSync(path.join(dir, '.claude/codemyrules'), { recursive: true });
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({ protect: [] }));
+  write(dir, 'src/a.ts', 'x();\n');
+  for (const a of [['add', 'apps/web/src'], ['commit', '-q', '-m', 'web']]) spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...a], { cwd: root });
+  assert.equal(hook(dir, 'PreToolUse').stdout, '');
+  write(dir, 'src/a.ts', 'x(); // eslint-disable-line\n');
+  const out = JSON.parse(hook(dir, 'PostToolUse').stdout);
+  assert.equal(out.decision, 'block');
+  assert.match(out.reason, /lint suppression in src\/a\.ts/);
+});
+
+test('the snapshot keeps the first line of the command, the session, an id and the time', (t) => {
+  const dir = repo(t);
+  const long = `npm run x ${'y'.repeat(300)}`;
+  hook(dir, 'PreToolUse', { tool_input: { command: `${long}\nsecond line` } });
+  const s = snapshot(dir);
+  assert.equal(s.command, long.slice(0, 200));
+  assert.equal(s.session, 's1');
+  assert.match(s.id, /^[0-9a-f]{6}$/);
+  assert.ok(Date.now() - Date.parse(s.time) < 60000);
+});
+
+test('snapshot entries mark executable files and symbolic links', { skip: process.platform === 'win32' }, (t) => {
+  const dir = repo(t);
+  write(dir, 'run.sh', 'echo\n');
+  fs.chmodSync(path.join(dir, 'run.sh'), 0o755);
+  fs.symlinkSync('a.ts', path.join(dir, 'src/link.ts'));
+  hook(dir, 'PreToolUse');
+  const { files } = snapshot(dir);
+  assert.equal(files['run.sh'].x, true);
+  assert.equal(files['src/link.ts'].l, true);
+  assert.equal(files['src/a.ts']?.x, undefined);
+  const cache = JSON.parse(fs.readFileSync(path.join(dir, '.claude/codemyrules/hash-cache.json'), 'utf8'));
+  for (const e of Object.values(cache)) assert.deepEqual(Object.keys(e).sort(), ['h', 'k', 't']);
 });

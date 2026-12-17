@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { patchFiles } from '../codex.mjs';
+import { snapshot } from './undo-helpers.mjs';
 
 const CLI = path.join(import.meta.dirname, '..', 'cli.mjs');
 const fixture = path.join(import.meta.dirname, 'fixtures', 'fake-eslint.mjs');
@@ -79,4 +80,23 @@ test('a shell command that breaks a rule gets the findings; no guard: a protecte
   const r = hook({ ...cmd, hook_event_name: 'PostToolUse', tool_response: '' });
   assert.match(r.json.hookSpecificOutput.additionalContext, /^src\/a\.ts:2 fake\/rule bad$/m);
   assert.doesNotMatch(r.stdout, /eslint\.config\.js|undo/);
+});
+
+test('the shell snapshot keeps the command', (t) => {
+  const { dir, hook } = setup(t);
+  const cmd = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 'b1', tool_input: { command: 'sed -i' } };
+  assert.equal(hook(cmd).stdout, '');
+  const s = snapshot(dir);
+  assert.equal(s.command, 'sed -i');
+  assert.equal(s.session, 's1');
+});
+
+test('a command that discards uncommitted work tells the user how to restore', (t) => {
+  const { dir, hook } = setup(t);
+  const cmd = { tool_name: 'Bash', tool_use_id: 'b9', tool_input: { command: 'git checkout .' } };
+  fs.appendFileSync(path.join(dir, 'src/a.ts'), 'more();\n');
+  assert.equal(hook({ hook_event_name: 'PreToolUse', ...cmd }).status, 0);
+  spawnSync('git', ['checkout', '.'], { cwd: dir });
+  const post = hook({ hook_event_name: 'PostToolUse', ...cmd, tool_response: '' });
+  assert.match(post.json.systemMessage, /To get them back: codemyrules restore \. [0-9a-f]{6} --discarded --apply/);
 });

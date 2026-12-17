@@ -134,19 +134,104 @@ export function dirtyFiles(cwd) {
   return new Set([...names(tracked.stdout), ...names(git(cwd, ['ls-files', '--others', '--exclude-standard', '-z', ...spec]).stdout)]);
 }
 
-// git blob ids of the given files as they are on disk (null for a file that is gone); write keeps the content in git's object store
-export function hashFiles(cwd, files, write = false) {
+// Size, mtime and ctime, as git compares them: no tool can set ctime back, so an edit that restores the mtime still shows.
+// null for a path that is not a regular file now.
+export const statKey = (cwd, f) => {
+  const st = fs.statSync(path.join(cwd, f), { throwIfNoEntry: false });
+  return st?.isFile() ? `${st.size}:${st.mtimeMs}:${st.ctimeMs}` : null;
+};
+
+// git blob ids of the given files as they are on disk (null for a file that is gone); write keeps the content in git's object store.
+// The ids are of the raw bytes (--no-filters), so a restore writes the content back byte for byte.
+export const hashFiles = (cwd, files, write = false) => hashObjects(cwd, files, ['--no-filters', ...(write ? ['-w'] : [])]);
+// blob ids of the files after git's clean filters (line endings, LFS), as git would store them: these compare with tree and index blobs
+export const cleanHashes = (cwd, files) => hashObjects(cwd, files, []);
+function hashObjects(cwd, files, flags) {
   const result = new Map(files.map((f) => [f, null]));
   const present = files.filter((f) => !f.includes('\n') && fs.statSync(path.join(cwd, f), { throwIfNoEntry: false })?.isFile());
   if (!present.length) return result;
-  const r = git(cwd, ['hash-object', '--no-filters', ...(write ? ['-w'] : []), '--stdin-paths'], present.join('\n'));
+  const r = git(cwd, ['hash-object', ...flags, '--stdin-paths'],
+    // git reads stdin paths from the repository root, not from cwd, so give absolute paths
+    present.map((f) => path.join(cwd, f)).join('\n'));
   if (r.status !== 0) throw new Error(`git hash-object failed: ${r.stderr.split('\n')[0]}`);
   r.stdout.trim().split('\n').forEach((h, i) => result.set(present[i], h));
   return result;
 }
 
+// The items in batches of at most count items and about chars characters (an item longer than chars gets its own batch).
+export function batches(items, { count = 200, chars = 8000 } = {}) {
+  const out = [];
+  let cur = [];
+  let len = 0;
+  for (const item of items) {
+    if (cur.length && (cur.length >= count || len + 1 + item.length > chars)) { out.push(cur); cur = []; len = 0; }
+    len += (cur.length ? 1 : 0) + item.length;
+    cur.push(item);
+  }
+  if (cur.length) out.push(cur);
+  return out;
+}
+
+// One git call per batch of paths, so a long list of deep paths stays under the Windows command line limit (32767).
+function perBatch(cwd, args, files, what) {
+  const out = [];
+  for (const batch of batches(files.map((f) => `:(literal)${f}`))) {
+    const r = git(cwd, [...args, '--', ...batch]);
+    if (r.status !== 0) throw new Error(`git ${what} failed: ${r.stderr.split('\n')[0]}`);
+    out.push(...names(r.stdout));
+  }
+  return out;
+}
+// the given files (relative to cwd) in the tree of rev: path to { mode, blob }; a path not in the tree is absent
+export function treeEntries(cwd, rev, files) {
+  const result = new Map();
+  for (const line of perBatch(cwd, ['ls-tree', '-r', '-z', rev], files, 'ls-tree')) {
+    const m = /^(\d+) \w+ ([0-9a-f]+)\t(.*)$/s.exec(line);
+    if (m) result.set(m[3], { mode: m[1], blob: m[2] });
+  }
+  return result;
+}
+// the given files (relative to cwd) in the staging area: path to blob, stage 0 only (a file in a merge conflict is absent)
+export function indexEntries(cwd, files) {
+  const result = new Map();
+  for (const line of perBatch(cwd, ['ls-files', '-s', '-z'], files, 'ls-files')) {
+    const m = /^\d+ ([0-9a-f]+) 0\t(.*)$/s.exec(line);
+    if (m) result.set(m[2], m[1]);
+  }
+  return result;
+}
+
 // a blob's text, or a file's text at HEAD; '' when there is none
 export const readBlob = (cwd, rev) => { const r = git(cwd, ['cat-file', 'blob', rev]); return r.status === 0 ? r.stdout : ''; };
+
+// git without an encoding, so content stays a Buffer on its way to disk
+const gitBytes = (cwd, args, input) => spawnSync('git', args, { cwd, input, maxBuffer: 1 << 30 });
+// A blob's bytes; null when git cannot give them.
+// With rootPath (the path from the repository root), the checkout filters for that path apply (line endings, LFS), as for a tree blob;
+// without it, the bytes are as stored, as for a blob of raw file content (hashFiles).
+export function readBlobBytes(cwd, blob, rootPath) {
+  const r = gitBytes(cwd, ['cat-file', ...(rootPath == null ? ['blob'] : ['--filters', `--path=${rootPath}`]), blob]);
+  return r.status === 0 ? r.stdout : null;
+}
+// the blob id of these bytes as hashFiles gives it (no filters), without writing the object
+export function hashBytes(cwd, bytes) {
+  const r = gitBytes(cwd, ['hash-object', '--no-filters', '--stdin'], bytes);
+  if (r.status !== 0) throw new Error(`git hash-object failed: ${r.stderr.toString().split('\n')[0]}`);
+  return r.stdout.toString().trim();
+}
+// the ids git's object store does not have
+export function missingObjects(cwd, ids) {
+  if (!ids.length) return new Set();
+  const r = git(cwd, ['cat-file', '--batch-check'], `${ids.join('\n')}\n`);
+  if (r.status !== 0) throw new Error(`git cat-file failed: ${r.stderr.split('\n')[0]}`);
+  return new Set(r.stdout.split('\n').filter((l) => l.endsWith(' missing')).map((l) => l.slice(0, -' missing'.length)));
+}
+// the path of cwd from the repository root, with a trailing slash ('' at the root); git reads --path from the root
+export function showPrefix(cwd) {
+  const r = git(cwd, ['rev-parse', '--show-prefix']);
+  if (r.status !== 0) throw new Error(`git rev-parse failed: ${r.stderr.split('\n')[0]}`);
+  return r.stdout.trim();
+}
 
 const parsers = {
   eslint: (data, cwd, base) => data.flatMap((r) => r.messages.map((m) => ({

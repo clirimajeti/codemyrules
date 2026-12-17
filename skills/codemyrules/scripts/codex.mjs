@@ -9,6 +9,7 @@ import path from 'node:path';
 import { formatFindings, isMain, readHookInput } from './core/lib.mjs';
 import { lintEdited, lintTurn, stillFailing } from './core/loop.mjs';
 import { checkChanges, takeSnapshot } from './core/snapshot.mjs';
+import { undoNotice } from './core/undo.mjs';
 
 export const PATCH_TOOL = 'apply_patch';
 // the shell tools, as Codex names them to hooks
@@ -45,12 +46,13 @@ export async function main(input, projectDir) {
   }
 
   if (SHELL_TOOLS.includes(input.tool_name)) {
-    if (event === 'PreToolUse') { takeSnapshot(cwd, input.tool_use_id); return 0; }
+    if (event === 'PreToolUse') { takeSnapshot(cwd, input.tool_use_id, { command: input.tool_input?.command, session }); return 0; }
     if (event !== 'PostToolUse') return 0;
     // no guard here, so only the lint findings of the changed files go back, not the guard's reasons
     const r = checkChanges(cwd, input.tool_use_id, session, input.tool_input?.command);
-    if (r?.findings.length) context(formatFindings(r.findings), r.notes);
-    else if (r?.notes.length) out(say(r.notes));
+    const lines = r ? [...r.notes, ...(r.undo?.discarded.length ? [undoNotice(r.undo)] : [])] : [];
+    if (r?.findings.length) context(formatFindings(r.findings), lines);
+    else if (lines.length) out(say(lines));
     return 0;
   }
 

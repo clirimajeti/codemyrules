@@ -171,6 +171,34 @@ test('gap 4 and 8: hook commands survive a moved project, and fail closed when t
   assert.notEqual(exec(cmd('Stop', 'turn'), {}).status, 2);
 });
 
+test('gap 4: a command that deletes the pinned copy leaves a snapshot that restore can use', (t) => {
+  const { dir } = repo(t);
+  const cfg = path.join(dir, '..', `${path.basename(dir)}-loop.json`);
+  fs.writeFileSync(cfg, JSON.stringify({ linters: [], protect: [] }));
+  t.after(() => fs.rmSync(cfg, { force: true }));
+  const inst = spawnSync('node', [CLI, 'install', dir, '--config', cfg, '--cli', CLI, '--harness', 'claude', '--apply'], { encoding: 'utf8' });
+  assert.equal(inst.status, 0, inst.stderr);
+  const hooks = JSON.parse(fs.readFileSync(path.join(dir, '.claude/settings.local.json'), 'utf8')).hooks;
+  const shell = (event) => hooks[event].flatMap((e) => e.hooks).find((h) => h.command.includes(' hook shell')).command;
+  const exec = (command, input) => spawnSync(BASH, ['-c', command], { input: JSON.stringify(input), encoding: 'utf8', env: { ...process.env, CLAUDE_PROJECT_DIR: dir } });
+  write(dir, 'src/n.ts', 'n();\n');
+  const input = { tool_name: 'Bash', tool_use_id: 'tu_9', session_id: 's1', tool_input: { command: 'rm -rf .claude src/n.ts' } };
+  assert.equal(exec(shell('PreToolUse'), { ...input, hook_event_name: 'PreToolUse' }).status, 0);
+  fs.rmSync(path.join(dir, '.claude'), { recursive: true, force: true });
+  fs.rmSync(path.join(dir, 'src/n.ts'));
+  assert.equal(exec(shell('PostToolUse'), { ...input, hook_event_name: 'PostToolUse' }).status, 2);
+  const reinstall = spawnSync('node', [CLI, 'install', dir], { encoding: 'utf8' });
+  assert.equal(reinstall.status, 2);
+  assert.match(reinstall.stderr, /1 unfinished snapshot from the last 24 hours/);
+  const list = spawnSync('node', [CLI, 'restore', dir], { encoding: 'utf8' });
+  const id = /^([0-9a-f]{6}) .*unfinished/m.exec(list.stdout)?.[1];
+  assert.ok(id, list.stdout);
+  const done = spawnSync('node', [CLI, 'restore', dir, id, '--apply'], { encoding: 'utf8' });
+  assert.equal(done.status, 0, done.stdout + done.stderr);
+  assert.equal(fs.readFileSync(path.join(dir, 'src/n.ts'), 'utf8'), 'n();\n');
+  assert.ok(fs.existsSync(path.join(dir, '.claude/codemyrules/loop.json')));
+});
+
 test('gap 5: a script named install.mjs inside the project is not the codemyrules installer', (t) => {
   const { dir } = repo(t);
   fs.mkdirSync(path.join(dir, 'tmp'));

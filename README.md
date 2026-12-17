@@ -324,6 +324,12 @@ Three tiers, each silent when clean:
   A bad or compromised release therefore never reaches your projects on its own.
 
 `codemyrules status .` shows what is installed and what failed lately; `codemyrules uninstall . --apply` removes it again (dry run without `--apply`).
+
+When a shell command changes files, codemyrules keeps an undo record for 24 hours.
+When the command discards uncommitted changes, you get a notice with the record id.
+`codemyrules restore .` lists the records, and `codemyrules restore . <id>` shows what a restore does.
+Add `--apply` to restore the files; add `--discarded` to restore only the discarded changes.
+Restore never overwrites newer changes without `--force`, and it keeps an undo record of what it overwrites.
 [`references/feedback-loop.md`](skills/codemyrules/references/feedback-loop.md) has the details.
 
 ## Harness Support

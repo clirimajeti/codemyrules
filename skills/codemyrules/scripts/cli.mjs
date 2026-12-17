@@ -10,6 +10,7 @@ const USAGE = `usage: codemyrules hook <${Object.keys(HOOKS).join('|')}>   run o
        codemyrules install <project-dir> [--config <loop.json>] [--harness claude,pi,opencode,copilot,gemini,codex] [--apply]
        codemyrules uninstall <project-dir> [--apply]
        codemyrules status <project-dir>
+       codemyrules restore <project-dir> [<id> [--discarded] [--file <path>]... [--force] [--apply]]
        codemyrules report [<project-dir>] [--since 7d|30d|<YYYY-MM-DD>]
        codemyrules measure baseline <project-dir> [--rules <json>]
        codemyrules --version`;
@@ -23,6 +24,8 @@ if (cmd === '--version') {
   process.exitCode = (await import('./install.mjs')).main(args);
 } else if (cmd === 'uninstall' || cmd === 'status') {
   process.exitCode = (await import('./install.mjs'))[cmd](args);
+} else if (cmd === 'restore') {
+  process.exitCode = (await import('./restore.mjs')).main(args);
 } else if (cmd === 'report') {
   process.exitCode = (await import('./measure.mjs')).report(args);
 } else if (cmd === 'measure') {
