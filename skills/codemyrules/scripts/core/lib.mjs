@@ -23,7 +23,7 @@ export const HARNESS_FILES = [SETTINGS_FILE, PI_EXTENSION, OPENCODE_PLUGIN, COPI
 const CONFIG_FILE = 'loop.json';
 const LOG_FILE = 'failures.log';
 
-export const FOOTER = 'Fix these before you finish. If you think a case is legitimate, ask the user and show the rule, its message and why you think so. If they agree, propose a change to the rule (an exclusion or a narrower pattern, plus a test case), not to the code. Never add an ignore comment or change lint config on your own. With nobody to ask, finish the rest of the task and list these in your final report.';
+export const FOOTER = 'Fix these before you finish. If one looks legitimate, ask the user (show the rule, its message and why) and propose a change to the rule (an exclusion or a narrower pattern, plus a test case), not to the code. Never add an ignore comment or change lint config yourself. With nobody to ask, finish the task and list these in your final report.';
 
 // Files that hold credentials by convention (secret-patterns.json, lowercase, matched case-insensitively).
 // codemyrules never reads them, diffs them or hands them to a linter.
