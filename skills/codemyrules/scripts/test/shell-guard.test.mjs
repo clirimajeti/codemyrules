@@ -71,6 +71,16 @@ test('a change to the codemyrules setup through the shell blocks, hook state doe
   assert.equal(around(dir, () => write(dir, '.claude/codemyrules/turn-x.txt', 'a\n')), null);
 });
 
+test('a protect pattern over the setup folder does not flag the hooks own state', (t) => {
+  const dir = repo(t);
+  write(dir, '.claude/codemyrules/loop.json', JSON.stringify({ protect: ['.claude/codemyrules/**'] }));
+  // the first command writes hash-cache.json; the second must not report it as a change
+  assert.equal(around(dir, () => {}), null);
+  assert.equal(around(dir, () => write(dir, '.claude/codemyrules/failures.log', 'x\n')), null);
+  const out = around(dir, () => write(dir, '.claude/codemyrules/loop.json', JSON.stringify({ protect: [] })));
+  assert.match(out.reason, /loop\.json is part of the codemyrules setup/);
+});
+
 test('a new untracked file with a suppression blocks', (t) => {
   const dir = repo(t);
   const out = around(dir, () => write(dir, 'src/c.py', 'import os  # noqa\n'));
