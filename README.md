@@ -23,7 +23,7 @@ codemyrules finds the conventions your code and docs already state, writes them 
 - **Tests** - for JS and TS projects with vitest or jest, the end of a turn runs the tests that relate to the changed files, after the linters.
   Known failures and flaky tests never block.
   A background run every 5 code edits reports as context only.
-  Set it up with `codemyrules tests detect . --apply`, see [the Tests section](skills/codemyrules/references/feedback-loop.md#tests).
+  Set it up with `codemyrules tests detect . --apply`, see [the test loop reference](skills/codemyrules/references/loop-tests.md).
 - **A smaller model is enough** - in our benchmark, Haiku with rules broke no convention in 104 runs; Sonnet without rules broke one in 40 of 200 runs, at ten times the cost (exploratory, [details](#a-smaller-model-with-rules)).
 - **Asks first** - no rule, config change, doc edit, hook or baseline is written without your yes.
 
@@ -334,7 +334,7 @@ When the command discards uncommitted changes, you get a notice with the record 
 `codemyrules restore .` lists the records, and `codemyrules restore . <id>` shows what a restore does.
 Add `--apply` to restore the files; add `--discarded` to restore only the discarded changes.
 Restore never overwrites newer changes without `--force`, and it keeps an undo record of what it overwrites.
-[`references/feedback-loop.md`](skills/codemyrules/references/feedback-loop.md) has the details.
+[`references/loop-operations.md`](skills/codemyrules/references/loop-operations.md) has the details.
 
 ## Harness Support
 
@@ -383,7 +383,11 @@ skills/codemyrules/
 ├── SKILL.md                    # the workflow
 ├── agents/openai.yaml          # Codex picker metadata
 ├── references/
-│   └── feedback-loop.md        # tiers, what blocks, the guard, the log, uninstall
+│   ├── feedback-loop.md        # tiers, what blocks, the guard
+│   ├── loop-harnesses.md       # pi, opencode, Copilot CLI, Gemini CLI, Codex
+│   ├── loop-stacks.md          # detekt, PSScriptAnalyzer, architecture formats
+│   ├── loop-tests.md           # test runs at turn end
+│   └── loop-operations.md      # undo and restore, weekly report, files, updates, uninstall
 └── scripts/
     ├── cli.mjs                 # the `codemyrules` command of the npm package: hooks, install, report, measure
     ├── install.mjs             # installs the loop in a project (dry run by default)
