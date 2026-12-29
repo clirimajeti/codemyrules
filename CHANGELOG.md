@@ -5,6 +5,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixed
+
+- On Windows, an edit is no longer left out of the count for the background test run when two hooks use the lock file at the same time.
+  Before, the hook also said that the background test run failed.
+
 ## [0.12.1] - 2026-12-29
 
 ### Changed
