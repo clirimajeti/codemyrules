@@ -265,13 +265,17 @@ function batchStatus(cwd, sessionId) {
 const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 // runs fn while holding the session's lock file; a lock older than LOCK_STALE_MS was left by a crash.
 // Returns false without running fn when the lock stays taken for a second (the count of this call is lost).
+// Windows answers EPERM, not EEXIST, while another process is deleting the lock file: that is tried again too,
+// and thrown only when it lasts, because then the folder is not writable.
 function withLock(file, fn) {
   const lock = `${file}.lock`;
   fs.mkdirSync(path.dirname(lock), { recursive: true });
+  let refused = null;
   for (let i = 0; i < 100; i++) {
     let fd;
     try { fd = fs.openSync(lock, 'wx'); } catch (e) {
-      if (e.code !== 'EEXIST') throw e;
+      if (e.code !== 'EEXIST' && e.code !== 'EPERM') throw e;
+      refused = e;
       try { if (Date.now() - fs.statSync(lock).mtimeMs > LOCK_STALE_MS) fs.rmSync(lock, { force: true }); } catch { /* released meanwhile */ }
       pause(10);
       continue;
@@ -279,6 +283,7 @@ function withLock(file, fn) {
     try { fn(); } finally { fs.closeSync(fd); fs.rmSync(lock, { force: true }); }
     return true;
   }
+  if (refused.code === 'EPERM') throw refused;
   return false;
 }
 

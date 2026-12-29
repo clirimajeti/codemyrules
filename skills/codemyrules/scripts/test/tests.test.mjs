@@ -442,6 +442,21 @@ test('parallel hooks at the 5th edit start one batch', async (t) => {
   assert.equal(state.files.length, 5);
 });
 
+test('a lock file that Windows is still deleting (EPERM) is tried again, and a lasting EPERM is reported', (t) => {
+  const dir = project(t);
+  withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
+  const open = fs.openSync;
+  let refusals = 2;
+  t.mock.method(fs, 'openSync', (file, ...rest) => {
+    if (String(file).endsWith('.lock') && refusals-- > 0) throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM' });
+    return open(file, ...rest);
+  });
+  noteCodeEdits(dir, 's1', ['src/a.ts']);
+  assert.equal(batchState(dir, 's1').count, 1);
+  refusals = Infinity;
+  assert.throws(() => noteCodeEdits(dir, 's1', ['src/b.ts']), { code: 'EPERM' });
+});
+
 test('a result that waits to be taken is not overwritten by the next batch, and is taken once', (t) => {
   const dir = project(t);
   withTests(dir, [{ runner: 'vitest', cwd: '.' }]);
