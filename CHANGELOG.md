@@ -5,6 +5,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-29
+
+### Changed
+
+- The skill reads less text when it sets up the feedback loop: `references/feedback-loop.md` keeps the tiers, what blocks and the guard, and the rest is in four files that the agent reads only when they apply (`loop-harnesses.md`, `loop-stacks.md`, `loop-tests.md`, `loop-operations.md`).
+  In our Claude Code eval the loop setup cost about 19% less with the same score (two runs per version).
+- When you say not to set up the loop, the skill reads none of the loop references.
+- The skill description and the note under the lint findings are shorter, with the same instructions.
+
+### Fixed
+
+- A `protect` pattern over `.claude/codemyrules/**` no longer makes the shell guard report the hooks' own state files as a setup change after every command.
+  Install again in each project to get the fix: `codemyrules install <project-dir> --apply`.
+
 ## [0.12.0] - 2026-12-17
 
 ### Added

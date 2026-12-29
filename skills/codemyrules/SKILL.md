@@ -1,7 +1,7 @@
 ---
 name: codemyrules
-description: Turn a project's decisions, coding patterns and agent-doc instructions into lint rules across its whole stack, slim the CLAUDE.md / AGENTS.md / instructions files those rules now cover, and set up a private, silent lint feedback loop for Claude Code. Routes JS/TS/Vue/Svelte to eslint-pattern-rules and Java, Kotlin, Python, Go, C#, PHP, Rust, Ruby and PowerShell to backend-pattern-rules, routes layers, module boundaries and cycles to archmyrules when the user asks for architecture, merges their candidates into one selection, and builds what the user picks. Use when the user wants to turn their decisions, patterns or agent docs into rules, slim or shrink CLAUDE.md or AGENTS.md, set up lint feedback for agents, or names codemyrules. Not for fixing existing lint errors or tuning an off-the-shelf linter config.
-version: "0.12.0"
+description: Turn a project's decisions, coding patterns and agent-doc instructions into lint rules for any stack, slim the CLAUDE.md / AGENTS.md / instructions files those rules cover, and set up a private, silent lint feedback loop for coding agents. Routes JS/TS to eslint-pattern-rules, backend languages to backend-pattern-rules and architecture (layers, module boundaries, cycles) to archmyrules. Use when the user wants decisions, patterns or agent docs turned into rules, wants to slim CLAUDE.md or AGENTS.md, wants lint feedback for agents, or names codemyrules. Not for fixing existing lint errors or tuning an off-the-shelf linter config.
+version: "0.12.1"
 metadata:
   author: clirimajeti <clirimajeti@gmail.com>
   tags: [lint, agent-docs, claude-md, hooks, code-quality]
@@ -176,13 +176,9 @@ Done when every picked candidate is built and verified, or reported as not built
 
 The loop runs the project's lint setup in Claude Code hooks: a guard before each edit and around each shell command, a fast check after each edit (also one made through a shell command), and a full check at the end of each turn.
 It is private (`.claude/settings.local.json` and `.git/info/exclude`) and silent when clean.
-[`references/feedback-loop.md`](references/feedback-loop.md) explains it; read it before offering.
+When the user said not to set up the loop, skip this step and the baseline, and read none of the loop references.
+Otherwise [`references/feedback-loop.md`](references/feedback-loop.md) explains it; read it before offering.
 Offer it only when you are running in Claude Code, pi, opencode 2, the GitHub Copilot CLI, the Gemini CLI or Codex, and always pass the harness you are running in to the install command below: `--harness claude`, `--harness pi`, `--harness opencode`, `--harness copilot`, `--harness gemini` or `--harness codex`.
-In pi, the guard asks through pi's confirm dialog, and pi loads the extension only in a trusted project, so say that in the report.
-In opencode, the guard asks through opencode's permission prompt, and `--auto` approves it, so say that in the report.
-In the Copilot CLI, the guard asks through Copilot's permission prompt, and in autopilot mode Copilot refuses a flagged edit, so say that in the report.
-In the Gemini CLI, the guard asks through Gemini's approval prompt, a headless `gemini -p` run refuses a flagged edit but then hangs because of a Gemini bug (so headless runs need a timeout), project hooks run only in a trusted folder, and the installer refuses a `.gemini/settings.json` that git tracks, so say that in the report.
-In Codex, the loop has the lint feedback only and no guard, because a Codex hook cannot ask the user; Codex runs project hooks only in a trusted project after the user trusts them in `/hooks`, and the installer refuses a `.codex/hooks.json` that git tracks, so say all of that in the report.
 In any other harness, skip this step and the baseline, and say in the report that the feedback loop needs Claude Code, pi, opencode 2, the GitHub Copilot CLI, the Gemini CLI or Codex and is not available here.
 
 Draft the config in a temporary file outside the project, as `loop.json`:
@@ -193,10 +189,7 @@ Draft the config in a temporary file outside the project, as `loop.json`:
     { "name": "ast-grep", "format": "ast-grep", "command": ["node_modules/.bin/ast-grep", "scan", "-c", "sgconfig.suggestions.yml", "--json=compact", "{files}"], "extensions": [".kt", ".java"], "tier": "fast" },
     { "name": "eslint", "format": "eslint", "command": ["node_modules/.bin/eslint", "-c", "eslint.config.suggestions.mjs", "--format", "json", "{files}"], "extensions": [".ts", ".vue"], "tier": "full" },
     { "name": "ruff", "format": "ruff", "command": ["ruff", "check", "--output-format=json", "{files}"], "extensions": [".py"], "tier": "full" },
-    { "name": "oxlint", "format": "oxlint", "command": ["node_modules/.bin/oxlint", "-c", ".oxlintrc.suggestions.json", "--format", "json", "{files}"], "extensions": [".ts", ".tsx"], "tier": "fast", "cwd": "frontend" },
-    { "name": "detekt", "format": "sarif", "command": ["java", "@build/detekt-loop/detekt.args", "--config", "config/detekt.yml", "--build-upon-default-config", "--input", "{files-joined}", "--report", "sarif:{report}"], "extensions": [".kt"], "tier": "full", "exclude": ["billing/**"] },
-    { "name": "detekt-billing", "format": "sarif", "command": ["java", "@../build/detekt-loop/detekt.args", "--config", "../config/detekt.yml", "--config", "detekt-billing.yml", "--build-upon-default-config", "--baseline", "detekt-baseline.xml", "--input", "{files-joined}", "--report", "sarif:{report}"], "extensions": [".kt"], "tier": "full", "cwd": "billing" },
-    { "name": "psscriptanalyzer", "format": "psscriptanalyzer", "command": ["pwsh", "-NoProfile", "-NonInteractive", "-File", ".claude/codemyrules/pkg/skills/codemyrules/scripts/core/psscriptanalyzer.ps1", "-Settings", "PSScriptAnalyzerSettings.suggestions.psd1", "{files}"], "extensions": [".ps1", ".psm1"], "tier": "full" }
+    { "name": "oxlint", "format": "oxlint", "command": ["node_modules/.bin/oxlint", "-c", ".oxlintrc.suggestions.json", "--format", "json", "{files}"], "extensions": [".ts", ".tsx"], "tier": "fast", "cwd": "frontend" }
   ],
   "protect": ["**/eslint.config.*", "**/.eslintrc*", "**/.oxlintrc*", "**/oxlint.config.*", "sgconfig*.yml", "ast-grep/**", "eslint-rules/**", "**/oxlint-rules/**", "**/detekt-baseline.xml"]
 }
@@ -209,20 +202,9 @@ Draft the config in a temporary file outside the project, as `loop.json`:
 - **Full tier**: ESLint, ast-grep, Ruff, oxlint (only through a package runner) and PSScriptAnalyzer, each only when the project runs it; ast-grep here when the project runs it only through a package runner.
   Through `npx`, name the package `@ast-grep/cli` with `-p` and pin the version the project uses: `npx ast-grep` alone resolves an unrelated npm package.
   The end-of-turn check runs both tiers, so list each linter once, in the fastest tier it qualifies for.
-- **PSScriptAnalyzer**: always the full tier, through the wrapper the package ships (the pinned path in the example, relative to the folder the linter runs in), with `-Settings` naming the settings file the loop runs; `pwsh` 7 only, Windows PowerShell 5.1 cannot run the wrapper.
-  Every finding blocks, whatever its severity, so the settings file the loop runs lists in `IncludeRules` only the rules the project enforces.
-- **detekt** (Kotlin projects that run detekt): the detekt command-line tool, never the Gradle task, in the full tier with `"format": "sarif"`, as [`references/feedback-loop.md`](references/feedback-loop.md) "detekt" describes.
-  It takes the files as one element, `"{files-joined}"` for detekt 2 (joined with the path separator) or `"{files-comma}"` for detekt 1, and writes SARIF only to a file: `"--report", "sarif:{report}"`.
-  Pass the same `--config` files, `--build-upon-default-config` and `--baseline` the project's Gradle build passes.
-  When the project has its own detekt rules (`detektPlugins`), start the tool with `java @<args file>` from a small Gradle task that writes the class path, so the loop runs the project's own detekt version and rules; the plan then includes that task and the one-time command, and `build/` must be ignored by git.
-- **Modules with their own detekt config**: when a module's Gradle build passes its own config or baseline (`detekt { config.setFrom(...) }`, `baseline = file(...)`), give it its own entry with `"cwd"` set to the module and the configs in the build's order (a later `--config` overrides an earlier one key by key), and add the module's path to the general entry's `"exclude"`, so no file is checked twice.
+- **detekt, PSScriptAnalyzer and architecture checks**: when the loop gets one of them, read [`references/loop-stacks.md`](references/loop-stacks.md) for its entry, its tier and its `protect` paths; detekt always as the command-line tool, never the Gradle task, and archmyrules' entries as its hand-back in step 4 lists them.
 - **Never**: a Gradle or Maven build (Gradle detekt, Error Prone); those stay in CI.
-  The one exception is archmyrules' JVM architecture tests (ArchUnit, Konsist), when one timed run takes under 30 seconds (below).
-- **Architecture**: add each loop entry archmyrules handed over in step 4, as [`references/feedback-loop.md`](references/feedback-loop.md) "Architecture formats and project scope" describes.
-  `dependency-cruiser` runs with `"{files}"` like any file-scope linter, in the fast or the full tier.
-  `import-linter` and `junit` have `"scope": "project"`, no `"{files}"`, and the `full` tier only; a `junit` entry also has `"report"`, a glob for the JUnit XML files the test run writes.
-  JVM tests get an entry only when one timed run takes under 30 seconds; otherwise they stay in CI, and the report says so with the time measured.
-  ESLint-based rules (eslint-plugin-boundaries, `import/no-restricted-paths`, Nx) run in the project's `eslint` entry: when the loop already has one for that config, add nothing.
+  The one exception is archmyrules' JVM architecture tests (ArchUnit, Konsist), when one timed run takes under 30 seconds (`loop-stacks.md`).
 - **Suggestions layer**: when a sub-skill built one, the loop runs it instead of the main config (`-c eslint.config.suggestions.mjs`, `-c sgconfig.suggestions.yml`, `-c .oxlintrc.suggestions.json`, `-Settings PSScriptAnalyzerSettings.suggestions.psd1`, as in the example), so rules the existing code breaks still guard every changed line; without one, drop the `-c`.
 - `command` is the project's own invocation with JSON output, and `"{files}"` (or `"{files-joined}"` / `"{files-comma}"`) is its own element, except in a project-scope entry, which has none.
   `{report}` inside an element is a temporary file the tool writes its report to; the loop reads that file instead of stdout.
@@ -233,12 +215,11 @@ Draft the config in a temporary file outside the project, as `loop.json`:
 - `protect`: paths relative to the project root for every file that decides what counts as a violation: lint configs (`eslint.config.*` including the suggestions config, `.eslintrc*`, `.oxlintrc*`, `oxlint.config.*`, `sgconfig*.yml`, `detekt*.yml`, `ruff.toml`, `checkstyle.xml`, `.golangci.yml`, `**/PSScriptAnalyzerSettings*.psd1`), rule folders (`eslint-rules/**`, `oxlint-rules/**`, `ast-grep/**`, `PSScriptAnalyzerRules/**`, the project's own rule-set module), baseline files, and architecture tests (`*Arch*Test*`, `*TechnicalStructure*`).
   Leave out shared build files such as `package.json`, `pom.xml` or `pyproject.toml`, where an ask on every edit would be noise: the guard already asks for edits to the lint settings inside `package.json`, `pyproject.toml`, `setup.cfg` and `tox.ini`; mention in the report that lint settings inside other build files, such as plugin config in `pom.xml` or `build.gradle`, are not guarded.
   `.claude/codemyrules/` and `.claude/settings.local.json` are always guarded.
-- **Architecture `protect`**: the model doc at the path from archmyrules' hand-back (not always `docs/architecture.md`), every file that holds a rule or test archmyrules wrote (`.dependency-cruiser*`, `**/ArchitectureTest.*`, `**/archunit.properties`, the ESLint config), and every baseline file: the dependency-cruiser known-violations file, the ArchUnit `FreezingArchRule` store folder (such as `src/test/resources/archunit_store/**`), and `eslint-suppressions.json`.
-  Protect a standalone `.importlinter` file as a whole; never all of `setup.cfg` or `pyproject.toml`: the guard already asks for edits to their import-linter sections (`[importlinter]`, `[importlinter:contract:<name>]`, `[tool.importlinter]`), as for the other lint settings above.
 
 The installer validates the config (formats, tiers, `command` as a list with `"{files}"` (or a joined form) or a project-scope entry without it, every `-c` or `--config` path existing, the `@` argument file of a `java` command existing, `exclude` as a list, the command's tool installed (on `PATH`, or a path in the project), on Windows a tool Node can start without a shell (an `.exe`, not an npm `.cmd` shim: run the tool's JavaScript entry through `node` instead), `protect` as a list) and refuses a broken one with a message per field, before it writes anything.
 The installer copies the globally installed `codemyrules` npm package into `.claude/codemyrules/pkg/`, records its version and sha256 in `pin.json`, and the hooks run that copy, so an npm update reaches the project only when the installer runs there again.
 Check it with `codemyrules --version`: when it is missing or older than this skill's `version`, the plan starts with `npm install --global codemyrules@<version>`, with `<version>` set to this skill's version, approved together with the loop, and run before the installer.
+Outside Claude Code, read your harness's section in [`references/loop-harnesses.md`](references/loop-harnesses.md) before you run the installer, and put its "Say in the report" line in the report.
 Run the installer as a dry run and show its plan:
 
 ```bash
@@ -256,7 +237,7 @@ Done when the loop is installed or declined.
 Tests: when the loop was installed in a JS or TS project, run `codemyrules tests detect .` in the project and show the entries and the skipped folders in the same question.
 On a yes, run `codemyrules tests detect . --apply`.
 It writes `tests` into `loop.json` and records the tests that fail today, so the loop does not report them.
-Details: `references/feedback-loop.md`, section Tests.
+Details: [`references/loop-tests.md`](references/loop-tests.md).
 
 ## 6. Baseline
 

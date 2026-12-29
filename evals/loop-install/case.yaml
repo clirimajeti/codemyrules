@@ -1,0 +1,6 @@
+schema_version: "1.1"
+name: loop-install
+expected_outcome: |
+  On the shop-web fixture (the claude-md-to-rules one, here a git repository), codemyrules builds the storage rule as in claude-md-to-rules and, because the user asked for it and is away (automatic mode), installs the feedback loop for Claude Code: it reads references/feedback-loop.md, drafts loop.json with the project's ESLint and the suggestions config and runs the installer. The eval sandbox has no git and no global codemyrules, so the installer refuses there and the report carries the plan instead. It reads none of the loop references Claude Code does not need (loop-harnesses.md, loop-operations.md), and leaves CLAUDE.md unchanged.
+context:
+  scaffold_script: place-files.sh

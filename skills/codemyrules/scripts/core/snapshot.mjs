@@ -63,7 +63,9 @@ function protectedFiles(cwd) {
     if (/[*?]/.test(dir)) return [];
     if (!/[*?]/.test(path.posix.basename(p))) return [p];
     try { return fs.readdirSync(path.join(cwd, dir)).map((n) => path.posix.join(dir, n)).filter((f) => matchesPattern(f, p)); } catch { return []; }
-  }).filter((f) => !isSecretFile(f));
+  // a pattern over the setup folder would add the hooks' own state (hash-cache.json, the log), which every command rewrites;
+  // the setup files themselves are always snapshotted through setupFiles
+  }).filter((f) => !isSecretFile(f) && !ours(f));
 }
 
 // Hashes of dirty files from the previous command, so an unchanged file is not read again.
