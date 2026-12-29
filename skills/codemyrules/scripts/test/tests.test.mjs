@@ -12,10 +12,22 @@ import { lintEdited, lintTurn } from '../core/loop.mjs';
 
 const FAKE = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'fake-runner.mjs');
 
+// Windows keeps a folder busy until a killed process that ran in it is gone; rmSync's maxRetries does not cover that in Node 22
+// (EBUSY on the folder itself is thrown at once), so the retry is here
+async function removeDir(dir) {
+  const end = Date.now() + 10000;
+  for (;;) {
+    try { return fs.rmSync(dir, { recursive: true, force: true }); } catch (e) {
+      if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(e.code) || Date.now() > end) throw e;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+}
+
 function project(t, { vitest = true, jest = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cmr-tests-'));
   // first kill the batches a test started (Windows refuses to delete a folder a process runs in), then delete
-  t.after(() => {
+  t.after(async () => {
     const state = path.join(dir, '.claude/codemyrules');
     for (const f of fs.existsSync(state) ? fs.readdirSync(state).filter((n) => /^test-batch-.*\.json$/.test(n)) : []) {
       let pid;
@@ -24,7 +36,7 @@ function project(t, { vitest = true, jest = false } = {}) {
       if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true });
       else try { process.kill(-pid, 'SIGKILL'); } catch { /* gone */ }
     }
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+    await removeDir(dir);
   });
   const put = (rel) => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.copyFileSync(FAKE, path.join(dir, rel)); };
   if (vitest) put('node_modules/vitest/vitest.mjs');
@@ -392,7 +404,7 @@ test('lintTurn stops a running batch', async (t) => {
   assert.ok(await until(() => fs.existsSync(worker) && fs.readFileSync(worker, 'utf8')), 'the runner did not start');
   lintTurn(dir, 's1', false);
   assert.ok(await until(() => !alive(pid), 3000), 'the batch still runs');
-  if (process.platform !== 'win32') assert.ok(await until(() => !alive(Number(fs.readFileSync(worker, 'utf8'))), 3000), 'the runner worker still runs');
+  assert.ok(await until(() => !alive(Number(fs.readFileSync(worker, 'utf8'))), 3000), 'the runner worker still runs');
   assert.equal(fs.existsSync(runFile(dir, 's1')), false);
   assert.equal(batchState(dir, 's1'), null);
 });
