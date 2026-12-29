@@ -1,7 +1,7 @@
 ---
 name: codemyrules
 description: Turn a project's decisions, coding patterns and agent-doc instructions into lint rules for any stack, slim the CLAUDE.md / AGENTS.md / instructions files those rules cover, and set up a private, silent lint feedback loop for coding agents. Routes JS/TS to eslint-pattern-rules, backend languages to backend-pattern-rules and architecture (layers, module boundaries, cycles) to archmyrules. Use when the user wants decisions, patterns or agent docs turned into rules, wants to slim CLAUDE.md or AGENTS.md, wants lint feedback for agents, or names codemyrules. Not for fixing existing lint errors or tuning an off-the-shelf linter config.
-version: "0.12.0"
+version: "0.12.1"
 metadata:
   author: clirimajeti <clirimajeti@gmail.com>
   tags: [lint, agent-docs, claude-md, hooks, code-quality]
